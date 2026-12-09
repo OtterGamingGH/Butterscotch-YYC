@@ -1,0 +1,383 @@
+#include "boot_ids.h"
+#include "boot.h"
+#include "yyc_values.h"
+#include <limits.h>
+#include <math.h>
+
+typedef struct {
+    Slot *(*const *methods)(void *, int);
+    Instance instance;
+    Slot variables[YYC_sfx_volume - YYC_unlock_knuckles + 1];
+} BootInstance;
+
+typedef struct {
+    DataWin *game;
+    Room *room;
+    BootInstance global;
+    BootInstance controller;
+    BootInstance audio;
+    int next_room;
+    int sound_request;
+} StartupRuntime;
+
+extern unsigned native_event(int object, int event, int subtype);
+extern void unexpected_call(void);
+extern void room_report(const char *);
+extern void startup_room_create(BootInstance *, BootInstance *);
+extern void boot_object_create(BootInstance *, BootInstance *);
+extern void boot_object_alarm(BootInstance *, BootInstance *);
+extern void boot_object_alarm1(BootInstance *, BootInstance *);
+extern void boot_object_step(BootInstance *, BootInstance *);
+extern void boot_seed_random(uint32_t);
+extern uint32_t boot_next_random(void);
+extern double bridge_epsilon;
+extern const char boot_genesis_text[], boot_background_text[], boot_utility_text[], boot_action_text[];
+
+static StartupRuntime *runtime;
+BootInstance *boot_global;
+uint32_t boot_rng_seed, boot_rng_index, boot_rng_words[16];
+const Slot boot_undefined = {.kind = 5};
+Slot boot_genesis_value, boot_background_value, boot_utility_value, boot_action_value;
+
+static Slot *lookup(void *opaque, int key) {
+    BootInstance *actor = opaque;
+    if (key < YYC_unlock_knuckles || key > YYC_sfx_volume) unexpected_call();
+    return actor->variables + key - YYC_unlock_knuckles;
+}
+
+static double number(const Slot *value) {
+    if (value->kind != 0 && value->kind != 13) unexpected_call();
+    return value->real;
+}
+
+static int id_number(const Slot *value) {
+    double real = number(value);
+    if (!isfinite(real) || real < 0 || real > INT_MAX || trunc(real) != real) unexpected_call();
+    return (int)real;
+}
+
+int boot_truth(const Slot *value) {
+    return value->kind != 5 && number(value) > 0.5;
+}
+
+SOFT int boot_compare(const Slot *left, const Slot *right, double eps, int mode) {
+    if (mode != 0 && mode != 1) unexpected_call();
+    double delta = number(left) - number(right);
+    return fabs(delta) <= eps ? 0 : (delta < 0 ? -1 : 1);
+}
+
+void boot_set_builtin(BootInstance *actor, int id, int index, const Slot *value) {
+    Instance *inst = &actor->instance;
+    if (id == YYC_alarm) {
+        if ((unsigned)index >= GML_ALARM_COUNT) unexpected_call();
+        int delay = id_number(value);
+        inst->alarm[index] = delay;
+        inst->activeAlarmMask |= 1u << index;
+        return;
+    }
+    if (index != INT_MIN) unexpected_call();
+    float scalar = (float)number(value);
+    switch (id) {
+        case YYC_y: inst->y = scalar; break;
+        case YYC_vspeed: inst->vspeed = scalar; break;
+        case YYC_image_speed: inst->imageSpeed = scalar; break;
+        case YYC_image_index: inst->imageIndex = scalar; break;
+        default: unexpected_call();
+    }
+}
+
+void boot_set_object(int object, int id, int index, const Slot *value) {
+    if (!runtime || runtime->audio.instance.objectIndex != object || index != INT_MIN)
+        unexpected_call();
+    yyc_assign(lookup(&runtime->audio, id), value);
+}
+
+static RoomLayer *layer_named(Room *room, const char *name) {
+    for (unsigned i = 0; i < room->layerCount; ++i) {
+        RoomLayer *layer = room->layers + i;
+        if (layer->name && strcmp(layer->name, name) == 0) return layer;
+    }
+    return NULL;
+}
+
+static RoomLayer *layer_id(Room *room, unsigned id) {
+    for (unsigned i = 0; i < room->layerCount; ++i)
+        if (room->layers[i].id == id) return room->layers + i;
+    unexpected_call();
+    return NULL;
+}
+
+Slot *boot_legacy_call(BootInstance *self, BootInstance *other, Slot *out, int argc,
+                       int function, Slot **args) {
+    if (!runtime || self != other) unexpected_call();
+    int expected = (function == YYC_layer_set_visible || function == YYC_layer_background_sprite ||
+                    function == YYC_layer_background_index) ? 2 : 1;
+    if (argc != expected) unexpected_call();
+    *out = boot_undefined;
+    Room *room = runtime->room;
+    RoomLayer *layer;
+    int id;
+    switch (function) {
+        case YYC_room_goto:
+            id = id_number(args[0]);
+            if ((unsigned)id >= runtime->game->room.count || !runtime->game->room.rooms[id].present)
+                unexpected_call();
+            // The caller commits the transition after its current event returns.
+            runtime->next_room = id;
+            break;
+        case YYC_layer_get_id:
+            layer = layer_named(room, yyc_string_text(args[0]));
+            *out = (Slot){.real = layer ? layer->id : -1.0};
+            break;
+        case YYC_layer_set_visible:
+            layer_id(room, id_number(args[0]))->visible = boot_truth(args[1]);
+            break;
+        case YYC_layer_background_get_id:
+            layer = layer_id(room, id_number(args[0]));
+            if (!layer->backgroundData) unexpected_call();
+            // Each background layer has exactly one element. Use its layer ID
+            // as the handle within these bindings.
+            *out = (Slot){.real = layer->id};
+            break;
+        case YYC_layer_background_index:
+            layer = layer_id(room, id_number(args[0]));
+            if (!layer->backgroundData) unexpected_call();
+            layer->backgroundData->firstFrame = (float)number(args[1]);
+            break;
+        case YYC_layer_background_sprite:
+            layer = layer_id(room, id_number(args[0]));
+            id = id_number(args[1]);
+            if (!layer->backgroundData || (unsigned)id >= runtime->game->sprt.count)
+                unexpected_call();
+            layer->backgroundData->spriteIndex = id;
+            break;
+        default: unexpected_call();
+    }
+    return out;
+}
+
+Slot *boot_add_int(Slot *slot, int delta) {
+    double sum = number(slot) + delta;
+    *slot = (Slot){.real = sum};
+    return slot;
+}
+
+void boot_get_builtin(BootInstance *actor, int id, int index, Slot *out, int one, int two) {
+    if (index != INT_MIN || one || two) unexpected_call();
+    double value = 0;
+    switch (id) {
+        case YYC_y: value = actor->instance.y; break;
+        case YYC_vspeed: value = actor->instance.vspeed; break;
+        default: unexpected_call();
+    }
+    yyc_release(out);
+    *out = (Slot){.real = value};
+}
+
+void boot_read_undefined(BootInstance *actor, int id, int index, Slot *out) {
+    if (!actor || id != YYC_undefined_builtin || index != INT_MIN) unexpected_call();
+    yyc_release(out);
+}
+
+// The boot regression feeds a neutral frame through the input boundary.
+// The full input system initializes action bindings during room startup.
+Slot *boot_input_check(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (!runtime || self != other || argc != 2 ||
+        strcmp(yyc_string_text(argv[0]), "Action1") || argv[1]->kind != 5)
+        unexpected_call();
+    yyc_release(out);
+    *out = (Slot){.kind = 13, .real = 0};
+    return out;
+}
+
+// Capture the original event's cue at the audio boundary. General voice
+// management and the full PlaySound script are outside this boot slice.
+Slot *boot_audio_request(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (!runtime || self != other || argc != 4) unexpected_call();
+    int sound = id_number(argv[0]);
+    if ((unsigned)sound >= runtime->game->sond.count || !runtime->game->sond.sounds[sound].name)
+        unexpected_call();
+    runtime->sound_request = sound;
+    yyc_release(out);
+    return out;
+}
+
+void *boot_get_static(int script) {
+    // Chance materializes a script-static scope without reading or writing it.
+    if (script != YYC_chance || !runtime) unexpected_call();
+    return &runtime->global;
+}
+
+SOFT double boot_irandom(int64_t maximum) {
+    if (maximum != 99) unexpected_call();
+    uint64_t bits = boot_next_random();
+    bits |= (uint64_t)(boot_next_random() & UINT32_C(0x7fffffff)) << 32;
+    return (double)(bits % ((uint64_t)maximum + 1));
+}
+
+static int attach_instance(BootInstance *actor, DataWin *game, const Room *room, const char *name) {
+    for (unsigned i = 0; i < room->gameObjectCount; ++i) {
+        const RoomGameObject *source = room->gameObjects + i;
+        if ((unsigned)source->objectDefinition >= game->objt.count) return 0;
+        const GameObject *object = game->objt.objects + source->objectDefinition;
+        if (!object->name || strcmp(object->name, name)) continue;
+        Instance *inst = &actor->instance;
+        inst->instanceId = source->instanceID;
+        inst->objectIndex = source->objectDefinition;
+        inst->x = inst->xstart = inst->xprevious = source->x;
+        inst->y = inst->ystart = inst->yprevious = source->y;
+        inst->spriteIndex = object->spriteId;
+        inst->active = true;
+        inst->visible = object->visible;
+        inst->imageAngle = source->rotation;
+        inst->imageAlpha = (source->color >> 24) / 255.0f;
+        inst->imageBlend = source->color & UINT32_C(0xffffff);
+        inst->persistent = object->persistent;
+        inst->imageXscale = source->scaleX;
+        inst->imageYscale = source->scaleY;
+        inst->imageIndex = source->imageIndex;
+        inst->imageSpeed = source->imageSpeed;
+        for (unsigned n = 0; n < GML_ALARM_COUNT; ++n) inst->alarm[n] = -1;
+        return 1;
+    }
+    return 0;
+}
+
+static void bind_runtime(StartupRuntime *state) {
+    static Slot *(*const methods[])(void *, int) = {NULL, NULL, lookup, lookup};
+    runtime = state;
+    boot_global = &state->global;
+    state->global.methods = state->controller.methods = state->audio.methods = methods;
+}
+
+int startup_route(DataWin *game, const Room *start, int *boot_room) {
+    if (strcmp(start->name, "rmStart") || start->creationCodeId != 2573) return 0;
+    StartupRuntime state = {.game = game, .next_room = -1};
+    if (!attach_instance(&state.audio, game, start, "objAudioManager")) return 0;
+    bind_runtime(&state);
+    const int destinations[] = {10, 78, 79, 80};
+    int passed = 1;
+    for (unsigned flags = 0; flags < 8; ++flags) {
+        for (unsigned bit = 0; bit < 3; ++bit)
+            *lookup(boot_global, YYC_unlock_knuckles + bit) =
+                (Slot){.kind = 13, .real = !!(flags & (1u << bit))};
+        *lookup(boot_global, YYC_room_type) = (Slot){.real = 5};
+        state.next_room = -1;
+        startup_room_create(&state.controller, &state.controller);
+        unsigned branch = flags & 1 ? 1 : flags & 2 ? 2 : flags & 4 ? 3 : 0;
+        Slot *kind = lookup(boot_global, YYC_room_type);
+        if (state.next_room != destinations[branch] || kind->kind != 0 || kind->real != 0) {
+            char line[180];
+            snprintf(line,sizeof(line),"rmStart flags=%u room=%d expected=%d type=%u value=%.2f\n",
+                     flags,state.next_room,destinations[branch],kind->kind,kind->real);
+            room_report(line);
+            passed=0;
+        }
+        if (!flags) *boot_room = state.next_room;
+    }
+    runtime = NULL;
+    boot_global = NULL;
+    return passed;
+}
+
+static void boot_tick(BootInstance *actor) {
+    Instance *inst = &actor->instance;
+    // GameMaker visits slots in ascending order. A later alarm scheduled by
+    // an earlier one starts decrementing in the same frame.
+    for (unsigned alarm = 0; alarm < GML_ALARM_COUNT; ++alarm) {
+        unsigned bit = 1u << alarm;
+        if (!(inst->activeAlarmMask & bit) || --inst->alarm[alarm] != 0) continue;
+        inst->alarm[alarm] = -1;
+        inst->activeAlarmMask &= ~bit;
+        switch (native_event(inst->objectIndex, 2, alarm)) {
+            case 0x1f9db4c: boot_object_alarm(actor, actor); break;
+            case 0x1f9e298: boot_object_alarm1(actor, actor); break;
+            default: unexpected_call();
+        }
+    }
+    boot_object_step(actor, actor);
+    inst->xprevious = inst->x;
+    inst->yprevious = inst->y;
+    inst->y += inst->vspeed;
+}
+
+// Execute the Create handler against the room that supplies the real
+// instance, then leave its layer changes on that payload for the renderer.
+int startup_boot_object(DataWin *game, const Room *start, Room *room, unsigned seed, int language, Instance *output) {
+    StartupRuntime state = {.game = game, .room = room, .next_room = -1, .sound_request = -1};
+    if (!attach_instance(&state.audio, game, start, "objAudioManager") ||
+        !attach_instance(&state.controller, game, room, "objBootUp") ||
+        native_event(state.controller.instance.objectIndex, 0, 0) != 0x1f9d0bc)
+        return 0;
+    RoomLayer *genesis = layer_named(room, "Genesis");
+    RoomLayer *background = layer_named(room, "Background");
+    if (!genesis || !background || !background->backgroundData) return 0;
+    int original_sprite = background->backgroundData->spriteIndex;
+    bind_runtime(&state);
+    boot_genesis_value = yyc_string_new(boot_genesis_text);
+    boot_background_value = yyc_string_new(boot_background_text);
+    *lookup(boot_global, YYC_language) = (Slot){.real = language};
+    *lookup(&state.audio, YYC_state) = (Slot){.real = 1};
+    boot_seed_random(seed);
+    int alternate = boot_irandom(99) <= 50;
+    boot_seed_random(seed);
+    boot_object_create(&state.controller, &state.controller);
+    Instance *inst = &state.controller.instance;
+    int passed = inst->y == -48 && inst->alarm[0] == 128 && inst->activeAlarmMask == 1 &&
+                 inst->imageSpeed == 0 && inst->imageIndex == (language == 11 ? 1 : 0) &&
+                 !boot_truth(lookup(&state.controller, YYC_move)) &&
+                 !boot_truth(lookup(&state.controller, YYC_done)) &&
+                 number(lookup(&state.controller, YYC_timer)) == 0 &&
+                 number(lookup(&state.audio, YYC_state)) == 0 &&
+                 !genesis->visible &&
+                 background->backgroundData->spriteIndex == (alternate ? 2394 : original_sprite);
+    if (!passed) {
+        char line[180];
+        snprintf(line, sizeof(line),
+                 "Boot state seed=%u language=%d y=%.1f alarm=%d image=%.1f visible=%d sprite=%d expected=%d\n",
+                 seed, language, inst->y, inst->alarm[0], inst->imageIndex, genesis->visible,
+                 background->backgroundData->spriteIndex, alternate ? 2394 : original_sprite);
+        room_report(line);
+    }
+    if (passed) {
+        int object = inst->objectIndex;
+        passed = native_event(object, 3, 0) == 0x1fa1928 &&
+                 native_event(object, 2, 0) == 0x1f9db4c &&
+                 native_event(object, 2, 1) == 0x1f9e298;
+        boot_utility_value = yyc_string_new(boot_utility_text);
+        boot_action_value = yyc_string_new(boot_action_text);
+        *lookup(boot_global, YYC_sfx_volume) = (Slot){.real = 1};
+        for (int tick = 1; passed && tick <= 277; ++tick) {
+            state.sound_request = -1;
+            boot_tick(&state.controller);
+            int cue = tick == 128 ? 34 : tick == 218 ? 116 : -1;
+            float y = tick < 218 ? -48 : -48 + 2 * (tick - 217);
+            passed = number(lookup(&state.controller, YYC_timer)) == tick &&
+                     genesis->visible == (tick >= 128) && inst->y == y &&
+                     state.sound_request == cue;
+            if (tick == 128)
+                passed &= inst->alarm[0] == -1 && inst->alarm[1] == 90 &&
+                          inst->activeAlarmMask == 2 && background->backgroundData->firstFrame == 1;
+            if (tick == 218)
+                passed &= inst->alarm[1] == -1 && inst->activeAlarmMask == 0 &&
+                          boot_truth(lookup(&state.controller, YYC_move)) && inst->vspeed == 2;
+            if (!passed) {
+                char line[180];
+                snprintf(line,sizeof(line),
+                         "Boot tick=%d timer=%.1f alarm0=%d alarm1=%d layer=%d y=%.1f cue=%d\n",
+                         tick,number(lookup(&state.controller, YYC_timer)),inst->alarm[0],
+                         inst->alarm[1],genesis->visible,inst->y,state.sound_request);
+                room_report(line);
+            }
+        }
+        yyc_release(&boot_utility_value);
+        yyc_release(&boot_action_value);
+    }
+    if (passed && output) *output = *inst;
+    yyc_release(&boot_genesis_value);
+    yyc_release(&boot_background_value);
+    passed &= yyc_live_strings() == 0;
+    runtime = NULL;
+    boot_global = NULL;
+    return passed;
+}

@@ -1,0 +1,6 @@
+native-yyc/build/
+__pycache__/
+*.vpk
+*.so
+*.apk
+*.droid

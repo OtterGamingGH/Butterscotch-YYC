@@ -1,0 +1,77 @@
+#include "boot.h"
+#include <stdio.h>
+extern int test_graphics(DataWin *, int), test_audio(DataWin *);
+extern void room_report(const char *);
+extern int check_game_objects(DataWin *dw);
+extern int test_startup_ring(DataWin *, const Room *);
+static int test_startup(DataWin *game, int *boot_room) {
+    if (!game->gen8.roomOrderCount) return 0;
+    int first=game->gen8.roomOrder[0], destination=-1;
+    if ((unsigned)first>=game->room.count) return 0;
+    Room *start=game->room.rooms+first;
+    DataWin_loadRoomPayload(game,first);
+    int passed=start->payloadLoaded && startup_route(game,start,&destination);
+    if (passed)
+        room_report("PASS: original rmStart room Create, all eight unlock-flag combinations\n");
+    if (passed && strcmp(game->room.rooms[destination].name,"rmBootUp")==0) {
+        Room *boot=game->room.rooms+destination;
+        for (unsigned seed=0;passed && seed<8;seed++) {
+            DataWin_loadRoomPayload(game,destination);
+            passed=boot->payloadLoaded && startup_boot_object(game,start,boot,seed,seed&1 ? 11 : 0,NULL);
+            DataWin_freeRoomPayload(boot);
+        }
+    } else passed=0;
+    DataWin_freeRoomPayload(start);
+    if (passed) *boot_room=destination;
+    room_report(passed ? "PASS: original objBootUp Create, 277 Steps and Alarms 0 and 1 advanced the boot scene\n" :
+                         "FAIL: original startup transition or object state mismatch\n");
+    return passed;
+}
+int test_rooms(void) {
+    const char *path="ux0:data/stt-yyc/assets/game.droid";
+    FILE *file=fopen(path,"rb");
+    if (!file) {
+        room_report("Missing external room data: install Sonic's loose data to enable this test.\n");
+        return 0;
+    }
+    fclose(file);
+    DataWinParserOptions options={
+        .parseGen8=true,.parseStrg=true,.parseObjt=true,.parseRoom=true,
+        .parseExtn=true,.parseOptn=true,.parseLang=true,.parseSond=true,.parseAgrp=true,
+        .parseSprt=true,.parseBgnd=true,.parsePath=true,.parseScpt=true,.parseGlob=true,
+        .parseShdr=true,.parseFont=true,.parseTmln=true,.parseTgin=true,.parseTpag=true,
+        .parseTxtr=true,.parseAudo=true,.lazyLoadTextures=true,.lazyLoadAudio=true,
+        .lazyLoadRooms=true,.loadType=DATAWINLOADTYPE_LOAD_PER_CHUNK
+    };
+    DataWin *dw=DataWin_parse(path,options);
+    if (!dw) return 0;
+    int passed=check_game_objects(dw);
+    unsigned loaded=0,placements=0;
+    for (unsigned i=0;i<dw->room.count && passed;i++) {
+        Room *room=&dw->room.rooms[i];
+        if (!room->present) continue;
+        DataWin_loadRoomPayload(dw,i);
+        passed=room->payloadLoaded;
+        if (passed && dw->gen8.roomOrderCount && i==(unsigned)dw->gen8.roomOrder[0]) {
+            passed=test_startup_ring(dw,room);
+            room_report(passed ? "PASS: rmStart ring Create and 240 compiled Begin Step events\n" :
+                                 "FAIL: rmStart ring initialization or animation mismatch\n");
+        }
+        if (!strcmp(room->name,"rmBootUp")) passed=passed && room->gameObjectCount==2;
+        if (!strcmp(room->name,"rmGTZ1")) passed=passed && room->gameObjectCount==1093;
+        loaded++;
+        placements+=room->gameObjectCount;
+        DataWin_freeRoomPayload(room);
+    }
+    char info[160];
+    snprintf(info,sizeof(info),"Imported %u rooms, %u placed instances from external game.droid; object/event match=%d\n",loaded,placements,passed);
+    room_report(info);
+    snprintf(info,sizeof(info),"Assets: %u sprites, %u fonts, %u paths, %u sounds, %u texture pages\n",dw->sprt.count,dw->font.count,dw->path.count,dw->sond.count,dw->txtr.count);
+    room_report(info);
+    int boot_room=-1;
+    if (passed) passed=test_startup(dw,&boot_room);
+    if (passed) passed=test_audio(dw);
+    if (passed) passed=test_graphics(dw,boot_room);
+    DataWin_free(dw);
+    return passed && loaded==95;
+}
