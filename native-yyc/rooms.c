@@ -27,7 +27,7 @@ static int test_startup(DataWin *game, int *boot_room, int *presents_room) {
                    (unsigned)target<game->room.count && !strcmp(game->room.rooms[target].name,"rmPresents");
             DataWin_freeRoomPayload(boot);
             if (passed) *presents_room=target;
-            room_report(passed ? "PASS: original boot Action1 schedules Alarm 8 and requests rmPresents\n" :
+            room_report(passed ? "PASS: original boot Alarm 8 spawns objFadeOut, runs inherited Create, and targets rmPresents\n" :
                                  "FAIL: original boot Action1 transition request\n");
         }
     } else passed=0;

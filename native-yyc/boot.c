@@ -1,5 +1,6 @@
 #include "boot_ids.h"
 #include "boot.h"
+#include "lifecycle.h"
 #include "yyc_values.h"
 #include <limits.h>
 #include <math.h>
@@ -7,7 +8,7 @@
 typedef struct {
     Slot *(*const *methods)(void *, int);
     Instance instance;
-    Slot variables[YYC_sfx_volume - YYC_unlock_knuckles + 1];
+    Slot variables[YYC_fps - YYC_unlock_knuckles + 1];
 } BootInstance;
 
 typedef struct {
@@ -16,11 +17,16 @@ typedef struct {
     BootInstance global;
     BootInstance controller;
     BootInstance audio;
+    BootInstance fade;
+    NativeScene *scene;
+    int fade_target;
     int next_room;
     int sound_request;
     bool action1_pressed;
     unsigned sound_requests;
     Instance *transient;
+    const Instance *placed;
+    unsigned placed_count;
     Instance *draw_command;
     unsigned draw_count;
 } StartupRuntime;
@@ -33,6 +39,7 @@ extern void boot_object_create(BootInstance *, BootInstance *);
 extern void boot_object_alarm(BootInstance *, BootInstance *);
 extern void boot_object_alarm1(BootInstance *, BootInstance *);
 extern void boot_object_alarm8(BootInstance *, BootInstance *);
+extern void fade_object_create(BootInstance *, BootInstance *);
 extern void title_menu_alarm0(BootInstance *, BootInstance *);
 extern void title_menu_draw(BootInstance *, BootInstance *);
 extern void prologue_step(BootInstance *, BootInstance *);
@@ -50,7 +57,7 @@ Slot boot_genesis_value, boot_background_value, boot_utility_value, boot_action_
 
 static Slot *lookup(void *opaque, int key) {
     BootInstance *actor = opaque;
-    if (key < YYC_unlock_knuckles || key > YYC_sfx_volume) unexpected_call();
+    if (key < YYC_unlock_knuckles || key > YYC_fps) unexpected_call();
     return actor->variables + key - YYC_unlock_knuckles;
 }
 
@@ -88,6 +95,7 @@ void boot_set_builtin(BootInstance *actor, int id, int index, const Slot *value)
     float scalar = (float)number(value);
     switch (id) {
         case YYC_y: inst->y = scalar; break;
+        case YYC_depth: inst->depth = (int)scalar; break;
         case YYC_visible: inst->visible = boot_truth(value); break;
         case YYC_vspeed: inst->vspeed = scalar; break;
         case YYC_image_speed: inst->imageSpeed = scalar; break;
@@ -107,7 +115,12 @@ void boot_draw_self(BootInstance *self) {
 int boot_instance_exists(BootInstance *self, BootInstance *other, int object) {
     if (!runtime || self != other || object != 1168) unexpected_call();
     const Instance *instance = runtime->transient;
-    return instance && instance->active && instance->objectIndex == object;
+    if (instance && instance->active && instance->objectIndex == object) return 1;
+    for (unsigned i = 0; i < runtime->placed_count; ++i) {
+        instance = runtime->placed + i;
+        if (instance->active && !instance->destroyed && instance->objectIndex == object) return 1;
+    }
+    return 0;
 }
 
 void boot_set_object(int object, int id, int index, const Slot *value) {
@@ -236,15 +249,43 @@ Slot *boot_input_check(BootInstance *self, BootInstance *other, Slot *out, int a
     return out;
 }
 
-// The original fade script owns creation of the fade actor. Until its
-// lifecycle is bound, preserve only the destination requested at this boundary.
+NATIVE_THUNK(fade_object_create, BootInstance)
+static const NativeBinding fade_bindings[] = {
+    NATIVE_BIND(0x1f43f50, fade_object_create),
+};
+
+void boot_get_object(int object, int id, int index, Slot *out) {
+    if (!runtime || object != 91 || id != YYC_depth || index != INT_MIN)
+        unexpected_call();
+    // objLevelController is placed in rmStart. Its definition provides the
+    // persistent controller's depth until full room carry-over is connected.
+    yyc_release(out);
+    *out = (Slot){.real = runtime->game->objt.objects[object].depth};
+}
+
+Slot *boot_subtract_int(Slot *out, const Slot *value, int delta) {
+    *out = (Slot){.real = number(value) - delta};
+    return out;
+}
+
+// Adapt scr_fade_to_room's spawn boundary. The original FadeOut and parent
+// Create handlers run synchronously. Its Step/Alarm/Draw GUI remain unbound.
 Slot *boot_fade_request(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
     if (!runtime || self != other || argc != 1 || runtime->next_room >= 0)
         unexpected_call();
     int room = id_number(argv[0]);
     if ((unsigned)room >= runtime->game->room.count || !runtime->game->room.rooms[room].present)
         unexpected_call();
-    runtime->next_room = room;
+    BootInstance *fade = &runtime->fade;
+    if (!runtime->scene || fade->instance.active ||
+        !native_init_instance(&fade->instance, runtime->game, 1188,
+                              UINT32_MAX, self->instance.x, self->instance.y))
+        unexpected_call();
+    fade->methods = self->methods;
+    fade->instance.depth = self->instance.depth - 1;
+    NativeActor actor = {&fade->instance, fade, fade_bindings, 1};
+    if (!native_spawn(runtime->scene, actor)) unexpected_call();
+    runtime->fade_target = room;
     yyc_release(out);
     return out;
 }
@@ -283,24 +324,7 @@ static int attach_instance(BootInstance *actor, DataWin *game, const Room *room,
         if ((unsigned)source->objectDefinition >= game->objt.count) return 0;
         const GameObject *object = game->objt.objects + source->objectDefinition;
         if (!object->name || strcmp(object->name, name)) continue;
-        Instance *inst = &actor->instance;
-        inst->instanceId = source->instanceID;
-        inst->objectIndex = source->objectDefinition;
-        inst->x = inst->xstart = inst->xprevious = source->x;
-        inst->y = inst->ystart = inst->yprevious = source->y;
-        inst->spriteIndex = object->spriteId;
-        inst->active = true;
-        inst->visible = object->visible;
-        inst->imageAngle = source->rotation;
-        inst->imageAlpha = (source->color >> 24) / 255.0f;
-        inst->imageBlend = source->color & UINT32_C(0xffffff);
-        inst->persistent = object->persistent;
-        inst->imageXscale = source->scaleX;
-        inst->imageYscale = source->scaleY;
-        inst->imageIndex = source->imageIndex;
-        inst->imageSpeed = source->imageSpeed;
-        for (unsigned n = 0; n < GML_ALARM_COUNT; ++n) inst->alarm[n] = -1;
-        return 1;
+        return native_init_placed(&actor->instance, game, source);
     }
     return 0;
 }
@@ -342,27 +366,29 @@ int startup_route(DataWin *game, const Room *start, int *boot_room) {
     return passed;
 }
 
-static void boot_tick(BootInstance *actor) {
-    Instance *inst = &actor->instance;
-    // GameMaker visits slots in ascending order. A later alarm scheduled by
-    // an earlier one starts decrementing in the same frame.
-    for (unsigned alarm = 0; alarm < GML_ALARM_COUNT; ++alarm) {
-        unsigned bit = 1u << alarm;
-        if (!(inst->activeAlarmMask & bit) || --inst->alarm[alarm] != 0) continue;
-        inst->alarm[alarm] = -1;
-        inst->activeAlarmMask &= ~bit;
-        switch (native_event(inst->objectIndex, 2, alarm)) {
-            case 0x1f9db4c: boot_object_alarm(actor, actor); break;
-            case 0x1f9e298: boot_object_alarm1(actor, actor); break;
-            case 0x1fa1000: boot_object_alarm8(actor, actor); break;
-            default: unexpected_call();
-        }
-    }
-    boot_object_step(actor, actor);
-    inst->xprevious = inst->x;
-    inst->yprevious = inst->y;
-    inst->y += inst->vspeed;
-}
+NATIVE_THUNK(boot_object_create, BootInstance)
+NATIVE_THUNK(boot_object_alarm, BootInstance)
+NATIVE_THUNK(boot_object_alarm1, BootInstance)
+NATIVE_THUNK(boot_object_alarm8, BootInstance)
+NATIVE_THUNK(boot_object_step, BootInstance)
+NATIVE_THUNK(prologue_step, BootInstance)
+NATIVE_THUNK(title_menu_alarm0, BootInstance)
+NATIVE_THUNK(title_menu_draw, BootInstance)
+
+static const NativeBinding boot_bindings[] = {
+    NATIVE_BIND(0x1f9d0bc, boot_object_create),
+    NATIVE_BIND(0x1f9db4c, boot_object_alarm),
+    NATIVE_BIND(0x1f9e298, boot_object_alarm1),
+    NATIVE_BIND(0x1fa1000, boot_object_alarm8),
+    NATIVE_BIND(0x1fa1928, boot_object_step),
+};
+static const NativeBinding title_bindings[] = {
+    NATIVE_BIND(0x1fc4380, title_menu_alarm0),
+    NATIVE_BIND(0x1fc5b54, title_menu_draw),
+};
+static const NativeBinding prologue_bindings[] = {
+    NATIVE_BIND(0x2035c98, prologue_step),
+};
 
 // Execute the Create handler against the room that supplies the real
 // instance, then leave its layer changes on that payload for the renderer.
@@ -385,9 +411,12 @@ static int exercise_boot(DataWin *game, const Room *start, Room *room, unsigned 
     boot_seed_random(seed);
     int alternate = boot_irandom(99) <= 50;
     boot_seed_random(seed);
-    boot_object_create(&state.controller, &state.controller);
     Instance *inst = &state.controller.instance;
-    int passed = inst->y == -48 && inst->alarm[0] == 128 && inst->activeAlarmMask == 1 &&
+    NativeActor actors[2] = {{inst, &state.controller, boot_bindings,
+                               sizeof(boot_bindings) / sizeof(*boot_bindings)}};
+    NativeScene scene = {actors, 1, 2};
+    state.scene = &scene;
+    int passed = native_create(actors, scene.count) && inst->y == -48 && inst->alarm[0] == 128 && inst->activeAlarmMask == 1 &&
                  inst->imageSpeed == 0 && inst->imageIndex == (language == 11 ? 1 : 0) &&
                  !boot_truth(lookup(&state.controller, YYC_move)) &&
                  !boot_truth(lookup(&state.controller, YYC_done)) &&
@@ -416,16 +445,27 @@ static int exercise_boot(DataWin *game, const Room *start, Room *room, unsigned 
         for (int tick = 1; passed && tick <= (skip_room ? 4 : 277); ++tick) {
             state.action1_pressed = skip_room && (tick == 1 || tick == 3);
             state.sound_request = -1;
-            boot_tick(&state.controller);
+            // The fourth tick tests the spawn during Alarm 8. The new
+            // actor's unbound Step is outside this diagnostic's scope.
+            bool tick_ok = skip_room && tick == 4 ? native_scene_alarms(&scene) :
+                           native_step(actors, scene.count);
+            if (!tick_ok) {
+                passed = 0;
+                break;
+            }
             if (skip_room) {
                 passed = tick < 4 ?
                     state.next_room < 0 && inst->alarm[8] == (tick == 3 ? 1 : -1) :
-                    state.next_room >= 0 && inst->alarm[8] == -1 && state.sound_requests == 1;
+                    state.next_room == -1 && state.fade_target > 0 && inst->alarm[8] == -1 &&
+                    state.sound_requests == 1 && scene.count == 2 &&
+                    state.fade.instance.createEventFired && state.fade.instance.alarm[0] == 2 &&
+                    state.fade.variables[YYC_red - YYC_unlock_knuckles].real == 255;
                 if (!passed) {
                     char line[160];
                     snprintf(line, sizeof(line),
-                             "Boot Action1 tick=%d alarm8=%d destination=%d cues=%u\n",
-                             tick, inst->alarm[8], state.next_room, state.sound_requests);
+                             "Boot Action1 tick=%d alarm8=%d destination=%d cues=%u actors=%u fade alarm=%d\n",
+                             tick, inst->alarm[8], state.fade_target, state.sound_requests,
+                             scene.count, state.fade.instance.alarm[0]);
                     room_report(line);
                 }
                 continue;
@@ -454,7 +494,7 @@ static int exercise_boot(DataWin *game, const Room *start, Room *room, unsigned 
         yyc_release(&boot_action_value);
     }
     if (passed && output) *output = *inst;
-    if (passed && skip_room) *skip_room = state.next_room;
+    if (passed && skip_room) *skip_room = state.fade_target;
     yyc_release(&boot_genesis_value);
     yyc_release(&boot_background_value);
     passed &= yyc_live_strings() == 0;
@@ -483,24 +523,44 @@ int startup_title_prompt(DataWin *game, const Room *room, Instance *command) {
         strcmp(game->objt.objects[1168].name, "obj_effect_genaric_white_flash"))
         return 0;
 
+    Instance *placed = calloc(room->gameObjectCount, sizeof(*placed));
+    if (!placed || !native_stage_room(placed, room->gameObjectCount, game, room)) {
+        free(placed);
+        return 0;
+    }
+    state.placed = placed;
+    state.placed_count = room->gameObjectCount;
+    for (unsigned i = 0; i < state.placed_count; ++i) {
+        if (placed[i].instanceId == state.controller.instance.instanceId) {
+            state.controller.instance = placed[i];
+            break;
+        }
+    }
+
     // Model the transient flash that Setup will create. The original menu
     // alarm decides whether to wait or become visible.
     Instance flash = {.active = true, .objectIndex = 1168};
     state.transient = &flash;
     bind_runtime(&state);
     Instance *menu = &state.controller.instance;
+    const NativeActor actors[] = {
+        {menu, &state.controller, title_bindings, sizeof(title_bindings) / sizeof(*title_bindings)},
+        {&flash, NULL, NULL, 0},
+    };
     menu->visible = false;
-    title_menu_alarm0(&state.controller, &state.controller);
-    int ok = !menu->visible && menu->alarm[0] == 1 && menu->activeAlarmMask == 1;
+    menu->alarm[0] = 1;
+    menu->activeAlarmMask = 1;
+    int ok = native_alarms(actors, 2) && !menu->visible &&
+             menu->alarm[0] == 1 && menu->activeAlarmMask == 1 &&
+             native_draw(actors, 2) && state.draw_count == 0;
     flash.active = false;
-    menu->alarm[0] = -1;
-    menu->activeAlarmMask = 0;
-    title_menu_alarm0(&state.controller, &state.controller);
-    ok &= menu->visible && menu->alarm[0] == -1 && menu->activeAlarmMask == 0;
-    if (ok) title_menu_draw(&state.controller, &state.controller);
+    ok = ok && native_alarms(actors, 2) && menu->visible &&
+         menu->alarm[0] == -1 && menu->activeAlarmMask == 0 &&
+         native_draw(actors, 2);
     ok &= state.draw_count == 1;
     runtime = NULL;
     boot_global = NULL;
+    free(placed);
     return ok;
 }
 
@@ -514,10 +574,10 @@ int startup_prologue_skip(DataWin *game, Room *room, int *target) {
 
     bind_runtime(&state);
     boot_action_value = yyc_string_new(boot_action_text);
-    prologue_step(&state.controller, &state.controller);
-    int ok = state.next_room == -1;
+    const NativeActor actor = {&state.controller.instance, &state.controller, prologue_bindings, 1};
+    int ok = native_step(&actor, 1) && state.next_room == -1;
     state.action1_pressed = true;
-    prologue_step(&state.controller, &state.controller);
+    ok = ok && native_step(&actor, 1);
     *target = state.next_room;
     yyc_release(&boot_action_value);
     runtime = NULL;

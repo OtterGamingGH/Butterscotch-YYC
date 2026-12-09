@@ -257,3 +257,19 @@ def emit_boot(image, event):
           {0x1fc5ba8: 'boot_draw_self'},
           refs(0x1fc5bd8, [0x1fc5b6c, 0x1fc5b70, 0x1fc5b7c, 0x1fc5b88],
                ['title_menu_draw_name', 'trace_cell', 'guard_cell', 'owner_cell']))
+
+    print('.section .rodata')
+    label('fade_create_name', 0x7be225, len('gml_Object_objFadeOut_Create_0') + 1)
+    label('fade_parent_create_name', 0x81a90e, len('gml_Object_parFade_Create_0') + 1)
+    print('.text')
+    event('fade_object_create', 0x1f43f50, 0x294,
+          bind_calls(0x1f43f50, 0x1f441c0, common | {0x22edd30: 'fade_parent_create'}),
+          refs(0x1f441c0, [0x1f43f6c, 0x1f43f74, 0x1f43f80, 0x1f43f8c, 0x1f43fc8,
+                          0x1f44024, 0x1f44078, 0x1f440cc, 0x1f44138],
+               ['fade_create_name', 'trace_cell', 'guard_cell', 'owner_cell', 'boot_red_cell',
+                'boot_green_cell', 'boot_blue_cell', 'boot_fps_cell', 'boot_alarm_cell']))
+    event('fade_parent_create', 0x1f21b7c, 0x190,
+          bind_calls(0x1f21b7c, 0x1f21cf8, common | {
+              0x22ce0c0: 'boot_get_object', 0x22ce0d0: 'boot_subtract_int'}),
+          refs(0x1f21cf8, [0x1f21b98, 0x1f21b9c, 0x1f21ba8, 0x1f21bb4, 0x1f21bc0],
+               ['fade_parent_create_name', 'boot_depth_cell', 'trace_cell', 'guard_cell', 'owner_cell']))

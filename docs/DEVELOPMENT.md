@@ -12,6 +12,7 @@ Read the [shared agent instructions](../AGENTS.md) before making changes and the
 | Event discovery | [registry.py](../native-yyc/registry.py), [registry.c](../native-yyc/registry.c), [wrappers.py](../native-yyc/wrappers.py) | OBJT-to-symbol mapping, event slots, inherited owner, verified forwarding wrappers |
 | Relinking original ARM code | [extract.py](../native-yyc/extract.py), [boot_extract.py](../native-yyc/boot_extract.py), [boot_ids.h](../native-yyc/boot_ids.h) | Input hashes, audited addresses, PC-relative references, linked branches, engine-call identifiers |
 | Value ABI and storage | [scalar.h](../native-yyc/scalar.h), [yyc_values.c](../native-yyc/yyc_values.c), [instance.h](../native-yyc/butterscotch/src/instance.h) | Soft-float ABI, 16-byte slots, value ownership, native instance fields |
+| Native instance lifecycle | [lifecycle.c](../native-yyc/lifecycle.c), [lifecycle.h](../native-yyc/lifecycle.h) | Shared scheduling and dispatch for audited YYC bindings, with alarm ordering adapted from Butterscotch |
 | Entry point and startup | [probe.c](../native-yyc/probe.c), [rooms.c](../native-yyc/rooms.c), [startup.c](../native-yyc/startup.c), [boot.c](../native-yyc/boot.c) | Preview versus diagnostics entry, room payload lookup, original room selection, boot alarms and steps |
 | Rendering and previews | [graphics.c](../native-yyc/graphics.c), [zone.c](../native-yyc/zone.c), [compare_boot.py](../tests/compare_boot.py) | GXM submission, STT3 texture pages, viewport and culling, framebuffer readback, pixel check |
 | Audio and saves | [audio.c](../native-yyc/audio.c), [save.c](../native-yyc/save.c) | Bounded audio-group streaming, save file naming, isolated path and replacement checks |
@@ -68,6 +69,16 @@ Update the patcher in the same change whenever the VPK expects different externa
    ```
 
 4. **Changed behavior.** Exercise the exact event, transition, or save operation that changed. Record the game build, VitaSDK or Vita3K version, renderer settings when relevant, and the first failure if a check fails. For hardware questions, repeat the relevant scenario on Vita with the same data and label the result separately.
+
+## Native lifecycle proof of concept
+
+The lifecycle driver uses Butterscotch's `Instance` and inherited event resolution. It receives a fixed set of actor adapters and uses the resolved event addresses to select native handlers. The handlers retain their existing typed YYC ABI views. A missing event is skipped. A resolved event without a binding produces a diagnostic with the object, event, subtype, and original address.
+
+The shared tick runs Begin Step, ascending alarm slots across instances, Step, linear movement, then End Step. Draw dispatch respects instance visibility. The startup ring, boot controller, and prologue tests use this tick. The title test exercises the alarm and draw phases while the original End Step still needs bindings. The tests use initial state from the authored room placements and retain their existing independent checks for timing and transitions.
+
+Room staging now initializes every placed instance from the game data and applies authored transforms, layer IDs, and depths. The title test uses that staged data to find the original menu object. Room and placement creation scripts still need their own bindings.
+
+During the boot skip test, original Alarm 8 requests the fade. Its bridge appends an `objFadeOut` instance during the alarm pass and synchronously dispatches its original Create event, including inherited `parFade` Create. The check verifies the new actor, its initial alarm, and the intended room. The diagnostic stops after that alarm pass. The original fade Step, Alarm, and Draw GUI handlers still need bindings before the actor can complete its transition.
 
 ## Continue the original title flow
 
