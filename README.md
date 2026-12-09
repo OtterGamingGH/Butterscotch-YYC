@@ -15,7 +15,7 @@ Use the directional pad to move through the menu and Cross to select. **Boot sce
 
 **Run diagnostics** runs the full regression checks and exits. Read the results in `ux0:data/stt-yyc-object.txt`. For unattended testing, create an empty `ux0:data/stt-yyc-diagnostics.flag` to run the suite at launch. Remove it to restore the normal title menu.
 
-To capture frames, create an empty `ux0:data/stt-yyc-capture.flag`. The app writes `stt-yyc-title.rgba`, `stt-yyc-boot-alarm.rgba` and `stt-yyc-zone.rgba` under `ux0:data/` when it displays each scene. The full diagnostics also capture the boot backgrounds in `stt-yyc-frame.rgba`. Captures are 960 × 544 in RGBA order.
+To capture frames, create an empty `ux0:data/stt-yyc-capture.flag`. The app writes `stt-yyc-title.rgba`, `stt-yyc-boot-alarm.rgba` and `stt-yyc-zone.rgba` under `ux0:data/` when it displays each scene. The full diagnostics also capture the boot backgrounds in `stt-yyc-frame.rgba` and the title object in `stt-yyc-title-prompt.rgba`. Captures are 960 × 544 in RGBA order.
 
 ## Prepare game data
 
@@ -41,6 +41,8 @@ Find the VPK in native-yyc/build. The generator verifies the runner hash, maps g
 ## Coverage
 
 The standalone VPK runs the original compiled `rmStart` room Create function and verifies its four room destinations with all eight combinations of the unlock flags. The default destination selects the real `rmBootUp` room payload. Its original boot controller Create, Step and alarm handlers run through 277 neutral-input ticks. Both alarm handlers fire in their original slot order and issue their sound cues to the audio boundary. The compositor uses the resulting layer state and cartridge instance from the game data.
+
+The startup diagnostics also run the original boot and introduction Action1 handlers. The game code requests transitions through `rmPresents` and `rmPresents2` to `rmTitleScreen`. The diagnostic follows those requests, executes the placed title menu object's visibility alarm and Draw handler, and renders its original Press Start sprite. The test supplies scripted input and a flash-instance fixture. The full title scene and its input-driven exit remain pending.
 
 The startup tests also run 240 original Begin Step events on the ring instance from `rmStart`. The Robotnik Winter rendering probe draws the tile and sprite asset layers around the first terrain chunk below `objStartPlace`. The independent lift movement checks do not drive that scenery probe.
 

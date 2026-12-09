@@ -212,3 +212,48 @@ def emit_boot(image, event):
                ['boot_alarm1_name', 'trace_cell', 'guard_cell', 'owner_cell', 'boot_global_cell',
                 'boot_sfx_volume_cell', 'boot_move_cell', 'boot_vspeed_cell',
                 'boot_alarm1_sound_cell', 'boot_alarm1_value_cell', 'boot_alarm1_value_cell', 'guard_cell']))
+
+    print('.section .rodata\n.balign 8')
+    label('boot_alarm8_name', 0x846032, len('gml_Object_objBootUp_Alarm_8') + 1)
+    label('boot_alarm8_default_sound', 0x24ba3a0, 16)
+    label('boot_alarm8_loop', 0x24ba3b0, 16)
+    print('.data\n.balign 4\nboot_alarm8_default_sound_cell: .word boot_alarm8_default_sound')
+    print('boot_alarm8_loop_cell: .word boot_alarm8_loop\n.text')
+    event('boot_object_alarm8', 0x1fa1000, 0x480,
+          bind_calls(0x1fa1000, 0x1fa1444, common | {
+              0x22ce220: 'boot_read_undefined', 0x22ed6c0: 'boot_fade_request'}),
+          refs(0x1fa1444, [0x1fa1024, 0x1fa1028, 0x1fa1034, 0x1fa1040, 0x1fa1088,
+                          0x1fa10a0, 0x1fa10c4, 0x1fa1184, 0x1fa11bc, 0x1fa1258,
+                          0x1fa1280, 0x1fa1298, 0x1fa138c, 0x1fa1398, 0x1fa1434],
+               ['boot_alarm8_name', 'trace_cell', 'guard_cell', 'owner_cell', 'boot_global_cell',
+                'boot_sfx_volume_cell', 'boot_done_cell', 'boot_room_cell', 'boot_room_next_cell',
+                'boot_alarm8_default_sound_cell', 'boot_alarm8_loop_cell', 'boot_true_cell',
+                'trace_cell', 'guard_cell', 'trace_cell']))
+
+    print('.section .rodata')
+    label('title_menu_alarm_name', 0x7efe08, len('gml_Object_objTSmenu_Alarm_0') + 1)
+    print('.text')
+    event('title_menu_alarm0', 0x1fc4380, 0x1e8,
+          bind_calls(0x1fc4380, 0x1fc4550, common | {0x22ce030: 'boot_instance_exists'}),
+          refs(0x1fc4550, [0x1fc439c, 0x1fc43a4, 0x1fc43b0, 0x1fc43bc, 0x1fc441c, 0x1fc44a0],
+               ['title_menu_alarm_name', 'trace_cell', 'guard_cell', 'owner_cell',
+                'boot_alarm_cell', 'boot_visible_cell']))
+
+    print('.section .rodata')
+    label('prologue_step_name', 0x837fc8, len('gml_Object_objPrologueText_Step_0') + 1)
+    print('.text')
+    event('prologue_step', 0x2035c98, 0x1fc,
+          bind_calls(0x2035c98, 0x2035e7c, common | {
+              0x22ce220: 'boot_read_undefined', 0x22ed990: 'boot_input_check',
+              0x22edcb0: 'boot_goto_next'}),
+          refs(0x2035e7c, [0x2035cb8, 0x2035cbc, 0x2035cc8, 0x2035cd4, 0x2035d20, 0x2035d4c],
+               ['prologue_step_name', 'trace_cell', 'guard_cell', 'owner_cell',
+                'boot_undefined_builtin_cell', 'boot_action_value']))
+
+    print('.section .rodata')
+    label('title_menu_draw_name', 0x7a93ef, len('gml_Object_objTSmenu_Draw_0') + 1)
+    print('.text')
+    event('title_menu_draw', 0x1fc5b54, 0x94,
+          {0x1fc5ba8: 'boot_draw_self'},
+          refs(0x1fc5bd8, [0x1fc5b6c, 0x1fc5b70, 0x1fc5b7c, 0x1fc5b88],
+               ['title_menu_draw_name', 'trace_cell', 'guard_cell', 'owner_cell']))

@@ -1,10 +1,10 @@
 #include "boot.h"
 #include <stdio.h>
-extern int test_graphics(DataWin *, int), test_audio(DataWin *);
+extern int test_graphics(DataWin *, int, int, const Instance *), test_audio(DataWin *);
 extern void room_report(const char *);
 extern int check_game_objects(DataWin *dw);
 extern int test_startup_ring(DataWin *, const Room *);
-static int test_startup(DataWin *game, int *boot_room) {
+static int test_startup(DataWin *game, int *boot_room, int *presents_room) {
     if (!game->gen8.roomOrderCount) return 0;
     int first=game->gen8.roomOrder[0], destination=-1;
     if ((unsigned)first>=game->room.count) return 0;
@@ -20,11 +20,46 @@ static int test_startup(DataWin *game, int *boot_room) {
             passed=boot->payloadLoaded && startup_boot_object(game,start,boot,seed,seed&1 ? 11 : 0,NULL);
             DataWin_freeRoomPayload(boot);
         }
+        if (passed) {
+            int target=-1;
+            DataWin_loadRoomPayload(game,destination);
+            passed=boot->payloadLoaded && startup_boot_skip(game,start,boot,&target) &&
+                   (unsigned)target<game->room.count && !strcmp(game->room.rooms[target].name,"rmPresents");
+            DataWin_freeRoomPayload(boot);
+            if (passed) *presents_room=target;
+            room_report(passed ? "PASS: original boot Action1 schedules Alarm 8 and requests rmPresents\n" :
+                                 "FAIL: original boot Action1 transition request\n");
+        }
     } else passed=0;
     DataWin_freeRoomPayload(start);
     if (passed) *boot_room=destination;
     room_report(passed ? "PASS: original objBootUp Create, 277 Steps and Alarms 0 and 1 advanced the boot scene\n" :
                          "FAIL: original startup transition or object state mismatch\n");
+    return passed;
+}
+static int test_title_route(DataWin *game, int room_index, int *title_room, Instance *prompt) {
+    const char *names[] = {"rmPresents", "rmPresents2", "rmTitleScreen"};
+    for (unsigned i=0; i<2; ++i) {
+        if ((unsigned)room_index>=game->room.count ||
+            strcmp(game->room.rooms[room_index].name,names[i])) return 0;
+        Room *room=game->room.rooms+room_index;
+        DataWin_loadRoomPayload(game,room_index);
+        int next=-1;
+        int passed=startup_prologue_skip(game,room,&next);
+        DataWin_freeRoomPayload(room);
+        if (!passed) return 0;
+        room_index=next;
+    }
+    if ((unsigned)room_index>=game->room.count ||
+        strcmp(game->room.rooms[room_index].name,names[2])) return 0;
+    room_report("PASS: original prologue Action1 steps request rmPresents2 and rmTitleScreen\n");
+    Room *title=game->room.rooms+room_index;
+    DataWin_loadRoomPayload(game,room_index);
+    int passed=startup_title_prompt(game,title,prompt);
+    DataWin_freeRoomPayload(title);
+    if (passed) *title_room=room_index;
+    room_report(passed ? "PASS: original title menu Alarm 0 reveals the prompt and Draw submits it\n" :
+                         "FAIL: original title menu visibility alarm or draw command\n");
     return passed;
 }
 int test_rooms(void) {
@@ -68,10 +103,12 @@ int test_rooms(void) {
     room_report(info);
     snprintf(info,sizeof(info),"Assets: %u sprites, %u fonts, %u paths, %u sounds, %u texture pages\n",dw->sprt.count,dw->font.count,dw->path.count,dw->sond.count,dw->txtr.count);
     room_report(info);
-    int boot_room=-1;
-    if (passed) passed=test_startup(dw,&boot_room);
+    int boot_room=-1, presents_room=-1, title_room=-1;
+    Instance prompt;
+    if (passed) passed=test_startup(dw,&boot_room,&presents_room);
+    if (passed) passed=test_title_route(dw,presents_room,&title_room,&prompt);
     if (passed) passed=test_audio(dw);
-    if (passed) passed=test_graphics(dw,boot_room);
+    if (passed) passed=test_graphics(dw,boot_room,title_room,&prompt);
     DataWin_free(dw);
     return passed && loaded==95;
 }

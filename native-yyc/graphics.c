@@ -261,7 +261,22 @@ static int render_winter_frame(DataWin *dw,Room *room,unsigned frame) {
     return ok;
 }
 
-int test_graphics(DataWin *dw, int boot_index) {
+static int render_title_prompt(const Room *room, const Instance *prompt) {
+    float scale=fminf(960.f/room->width,544.f/room->height);
+    float left=(960-scale*room->width)*0.5f, top=(544-scale*room->height)*0.5f;
+    unsigned before=draws;
+    for (unsigned frame=0; frame<3; ++frame) {
+        begin_frame();
+        submit_sprite(prompt->spriteIndex,(int)prompt->imageIndex,
+                      left+scale*prompt->x,top+scale*prompt->y,
+                      scale*prompt->imageXscale,scale*prompt->imageYscale,
+                      prompt->imageAngle,prompt->imageBlend,prompt->imageAlpha);
+        end_frame();
+    }
+    return !failed && draws-before==3 && check_display("ux0:data/stt-yyc-title-prompt.rgba");
+}
+
+int test_graphics(DataWin *dw, int boot_index, int title_index, const Instance *prompt) {
     if (!open_renderer(dw)) return 0;
     int ok=1;
     for (unsigned i=0;i<PAGES && ok;i++) {
@@ -299,6 +314,12 @@ int test_graphics(DataWin *dw, int boot_index) {
         DataWin_freeRoomPayload(room);
         unload_scene();
         if (ok) room_report("PASS: sceGxm rendered the cartridge and layers after both native boot alarms\n");
+    }
+    if (ok && (unsigned)title_index<dw->room.count) {
+        const Room *title=dw->room.rooms+title_index;
+        ok=title->width && title->height && render_title_prompt(title,prompt);
+        unload_scene();
+        if (ok) room_report("PASS: GXM rendered the original objTSmenu Press Start draw command\n");
     }
     idx=0;
     while (idx<dw->room.count && (!dw->room.rooms[idx].present ||

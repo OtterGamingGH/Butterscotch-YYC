@@ -60,7 +60,7 @@ Update the patcher in the same change whenever the VPK expects different externa
 ## Verification checklist
 
 1. **Ordinary boot.** Install the freshly built VPK and use an isolated test data setup with the matching assets. Launch with the diagnostics marker absent. Confirm the preview menu appears, navigate with the D-pad and Cross, return from both previews, and verify exit. Record any scripted inputs used to exercise this.
-2. **Runtime regression.** Select **Run diagnostics** or use the diagnostics marker. Check the log through to its final result and capture the process exit status when available. The previously verified baseline ends with `PASS: 4800 frame comparisons, 0 mismatches` and separately reports room, native boot alarms, audio streaming, rendering/readback, and save coverage.
+2. **Runtime regression.** Select **Run diagnostics** or use the diagnostics marker. Check the log through to its final result and capture the process exit status when available. The previously verified baseline ends with `PASS: 4800 frame comparisons, 0 mismatches` and separately reports room, native boot alarms, the scripted prologue route, title prompt, audio streaming, rendering/readback, and save coverage.
 3. **Pixel comparison.** Enable captures and run diagnostics. Compare the `stt-yyc-frame.rgba` diagnostic boot-background frame with the same atlas input. The script requires Python, Pillow, NumPy, and `liblz4.so.1` on the host. A match establishes agreement for the sampled 400 × 224 background pixels in this scene.
 
    ```sh
@@ -74,9 +74,9 @@ Update the patcher in the same change whenever the VPK expects different externa
 | Verified slice | Work needed to advance |
 | --- | --- |
 | `rmStart` Create selects a room using the original code and unlock flags | Finish the required startup controllers and room or instance creation hooks |
-| `objBootUp` Create, Step, and the first two alarms run through 277 neutral-input ticks | Trace subsequent original boot events. Bind the required input, object creation, transition, and audio services as they are reached |
-| The boot compositor draws authored backgrounds and the cartridge from that boot slice | Execute the transitions that lead into the original presentations and title room. Verify the original destination on each transition |
-| The custom preview has working scene selection in Vita3K | Execute the authored `rmTitleScreen` room lifecycle and its object handlers, including the original menu state and draw path |
+| `objBootUp` Create, Step, and the first two alarms run through 277 neutral-input ticks | Trace the rest of the idle startup and bind the remaining object creation, fade lifecycle, and audio services |
+| The boot compositor draws authored backgrounds and the cartridge from that boot slice | The scripted Action1 branch requests the authored prologue and title rooms. Run those transitions from the normal entry point with the real input path and room creation order |
+| The original `objTSmenu` Alarm 0 and Draw produce the Press Start sprite with a flash-instance fixture | Execute `rmTitleScreen` creation and its full instance lifecycle. Bind the visible `objTSmenu` End Step path and its `scr_zig_to_room` transition actor |
 
 The first acceptance target is a clean launch that reaches the authored title screen, visibly draws it, and uses an original action to enter the correct next menu. Capture the room transition and the frame at the receiving menu. Verify the back path before calling navigation complete. Check the main menu, save selection, and options as separate follow-up milestones, including text and input behavior for the selected language.
 
