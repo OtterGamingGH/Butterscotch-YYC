@@ -35,6 +35,10 @@ The native save services resolve the filenames produced by the original `save_fi
 
 Remaining startup work includes the other `rmStart` controllers, the `rmBootUp` room and instance creation scripts, the rest of the boot sequence, input action initialization and sound cue playback. The Vita preview menu is implemented locally. The original YYC title sequence, player movement and collision, and game progress serialization are pending.
 
+## Contributing
+
+Start with the [development handoff](docs/DEVELOPMENT.md) for the source map, test procedure, and original title-flow milestones. [AGENTS.md](AGENTS.md) holds shared repository instructions, and [CLAUDE.md](CLAUDE.md) adds a Claude Code workflow.
+
 ## Credits
 
 Sonic Triple Trouble 16-Bit and its art by Noah N. Copeland and the Sonic Triple Trouble 16-Bit team. Sonic the Hedgehog belongs to SEGA. ButterscotchRunner/Butterscotch supplies the parser, event tables and instance storage. The renderer uses the VitaSDK community's vita2d and the GXM interface. Wolff's DeltaruneVita supplied the reference for tile culling and tileset addressing. LZ4 by Yann Collet is included with its license. Third-party source licenses accompany the code.

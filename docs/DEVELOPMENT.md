@@ -1,0 +1,72 @@
+# Development handoff
+
+The current source is an experimental Vita preview of Sonic Triple Trouble 16-Bit 1.2.8. The runtime can execute selected original ARM32 game handlers and render scene previews. The original boot-to-title flow, menu navigation, playable levels, and game progress are open implementation work.
+
+Read the [shared agent instructions](../AGENTS.md) before making changes and the [native runtime notes](../native-yyc/README.md) for a summary of the relinking approach.
+
+## Source map
+
+| Area | Start here | What to inspect |
+| --- | --- | --- |
+| Supported build and packaging | [build.sh](../native-yyc/build.sh) | Compiler options, linker-script adjustment, Vita module conversion, SFO, LiveArea and manual files |
+| Event discovery | [registry.py](../native-yyc/registry.py), [registry.c](../native-yyc/registry.c), [wrappers.py](../native-yyc/wrappers.py) | OBJT-to-symbol mapping, event slots, inherited owner, verified forwarding wrappers |
+| Relinking original ARM code | [extract.py](../native-yyc/extract.py), [boot_extract.py](../native-yyc/boot_extract.py), [boot_ids.h](../native-yyc/boot_ids.h) | Input hashes, audited addresses, PC-relative references, linked branches, engine-call identifiers |
+| Value ABI and storage | [scalar.h](../native-yyc/scalar.h), [yyc_values.c](../native-yyc/yyc_values.c), [instance.h](../native-yyc/butterscotch/src/instance.h) | Soft-float ABI, 16-byte slots, value ownership, native instance fields |
+| Entry point and startup | [probe.c](../native-yyc/probe.c), [rooms.c](../native-yyc/rooms.c), [startup.c](../native-yyc/startup.c), [boot.c](../native-yyc/boot.c) | Preview versus diagnostics entry, room payload lookup, original room selection, boot alarms and steps |
+| Rendering and previews | [graphics.c](../native-yyc/graphics.c), [zone.c](../native-yyc/zone.c), [compare_boot.py](../tests/compare_boot.py) | GXM submission, STT3 texture pages, viewport and culling, framebuffer readback, pixel check |
+| Audio and saves | [audio.c](../native-yyc/audio.c), [save.c](../native-yyc/save.c) | Bounded audio-group streaming, save file naming, isolated path and replacement checks |
+| App assets | [sce_sys](../sce_sys/) | LiveArea template, launch artwork, and manual pages |
+
+## Reproducible build
+
+Use a soft-float VitaSDK with the `arm-vita-eabi` toolchain, including GNU binutils, plus vita2d, libsndfile, libogg, libvorbis, and FLAC. The build also needs Python 3 and a POSIX shell. Start from the root of this repository and use the matching 1.2.8 build inputs from your local game copy. The Android build input is `lib/armeabi-v7a/libyoyo.so`. Use the corresponding `assets/game.droid` for registry generation. The extractor lists the accepted SHA-256 values.
+
+```sh
+export VITASDK=/absolute/path/to/vitasdk
+sh native-yyc/build.sh native-yyc/butterscotch \
+  /absolute/path/to/libyoyo.so /absolute/path/to/game.droid
+unzip -t native-yyc/build/Butterscotch-YYC.vpk
+```
+
+The VPK and extracted build products are written to `native-yyc/build/`. Use `events.csv` there to look up original handlers by object, event type and subtype. Use the generated `events.S` to inspect the relinked function and the local ELF to verify ARM symbols and relocations. The Android library is a host build input. The VPK contains the linked Vita executable and app packaging assets. Runtime assets come from a separately prepared Vita data pack.
+
+The build script preserves relocations and leaves room for metadata that `vita-elf-create` adds to the executable segment. When an ELF or VPK fails during startup, check those build assumptions before attributing the problem to a game event.
+
+## Local data and diagnostics
+
+| Path | Purpose |
+| --- | --- |
+| `ux0:data/stt-yyc/assets/game.droid` | Matching runtime room, object, and asset metadata |
+| `ux0:data/stt-yyc/assets/atlases.bin` | Vita-prepared STT3 atlas file. The renderer accepts BC3, P8, and RGBA4444 pages |
+| `ux0:data/stt-yyc/assets/audiogroup*.dat` | Audio-group data used by the bounded streamer |
+| `ux0:data/SonicSaves/` | Standalone save directory. The diagnostic uses a temporary file |
+| `ux0:data/stt-yyc-diagnostics.flag` | Empty marker to start the full suite at launch. Remove it before checking ordinary startup |
+| `ux0:data/stt-yyc-capture.flag` | Empty marker to write framebuffer captures while exercising the relevant scene |
+| `ux0:data/stt-yyc-object.txt` | Runtime and diagnostic log. Preserve each run's log before the next launch |
+
+A raw `.rgba` capture is 960 × 544 with four bytes per pixel in RGBA order. Enable surface synchronization in Vita3K for framebuffer-readback tests. Use the emulator's configured Vita filesystem to find the `ux0` paths.
+
+## Verification checklist
+
+1. **Ordinary boot.** Install the freshly built VPK and use an isolated test data setup with the matching assets. Launch with the diagnostics marker absent. Confirm the preview menu appears, navigate with the D-pad and Cross, return from both previews, and verify exit. Record any scripted inputs used to exercise this.
+2. **Runtime regression.** Select **Run diagnostics** or use the diagnostics marker. Check the log through to its final result and capture the process exit status when available. The previously verified baseline ends with `PASS: 4800 frame comparisons, 0 mismatches` and separately reports room, native boot alarms, audio streaming, rendering/readback, and save coverage.
+3. **Pixel comparison.** Enable captures and run diagnostics. Compare the `stt-yyc-frame.rgba` diagnostic boot-background frame with the same atlas input. The script requires Python, Pillow, NumPy, and `liblz4.so.1` on the host. A match establishes agreement for the sampled 400 × 224 background pixels in this scene.
+
+   ```sh
+   python3 tests/compare_boot.py /path/to/atlases.bin /path/to/stt-yyc-frame.rgba
+   ```
+
+4. **Changed behavior.** Exercise the exact event, transition, or save operation that changed. Record the game build, VitaSDK or Vita3K version, renderer settings when relevant, and the first failure if a check fails. For hardware questions, repeat the relevant scenario on Vita with the same data and label the result separately.
+
+## Continue the original title flow
+
+| Verified slice | Work needed to advance |
+| --- | --- |
+| `rmStart` Create selects a room using the original code and unlock flags | Finish the required startup controllers and room or instance creation hooks |
+| `objBootUp` Create, Step, and the first two alarms run through 277 neutral-input ticks | Trace subsequent original boot events. Bind the required input, object creation, transition, and audio services as they are reached |
+| The boot compositor draws authored backgrounds and the cartridge from that boot slice | Execute the transitions that lead into the original presentations and title room. Verify the original destination on each transition |
+| The custom preview has working scene selection in Vita3K | Execute the authored `rmTitleScreen` room lifecycle and its object handlers, including the original menu state and draw path |
+
+The first acceptance target is a clean launch that reaches the authored title screen, visibly draws it, and uses an original action to enter the correct next menu. Capture the room transition and the frame at the receiving menu. Verify the back path before calling navigation complete. Check the main menu, save selection, and options as separate follow-up milestones, including text and input behavior for the selected language.
+
+When a call stops at an unsupported boundary, find the actual ARM caller and inspect its arguments and subsequent use of the return value. Verify whether the service needs object state, a defined return value, side effects, or several of these. Add the binding and rerun the same event path before expanding coverage. A mapped symbol or an image resembling a scene is insufficient evidence that the original menu ran.
