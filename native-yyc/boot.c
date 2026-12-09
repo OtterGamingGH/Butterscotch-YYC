@@ -8,7 +8,7 @@
 typedef struct {
     Slot *(*const *methods)(void *, int);
     Instance instance;
-    Slot variables[YYC_fps - YYC_unlock_knuckles + 1];
+    Slot variables[YYC_score - YYC_unlock_knuckles + 1];
 } BootInstance;
 
 typedef struct {
@@ -29,6 +29,7 @@ typedef struct {
     unsigned placed_count;
     Instance *draw_command;
     unsigned draw_count;
+    unsigned view_width, view_height;
 } StartupRuntime;
 
 extern unsigned native_event(int object, int event, int subtype);
@@ -40,8 +41,14 @@ extern void boot_object_alarm(BootInstance *, BootInstance *);
 extern void boot_object_alarm1(BootInstance *, BootInstance *);
 extern void boot_object_alarm8(BootInstance *, BootInstance *);
 extern void fade_object_create(BootInstance *, BootInstance *);
+extern void fade_step(BootInstance *, BootInstance *);
+extern void fade_alarm0(BootInstance *, BootInstance *);
+extern void fade_alarm1(BootInstance *, BootInstance *);
+extern void fade_destroy(BootInstance *, BootInstance *);
 extern void title_menu_alarm0(BootInstance *, BootInstance *);
 extern void title_menu_draw(BootInstance *, BootInstance *);
+extern void presents_create(BootInstance *, BootInstance *);
+extern void presents2_create(BootInstance *, BootInstance *);
 extern void prologue_step(BootInstance *, BootInstance *);
 extern void boot_object_step(BootInstance *, BootInstance *);
 extern void boot_seed_random(uint32_t);
@@ -57,7 +64,7 @@ Slot boot_genesis_value, boot_background_value, boot_utility_value, boot_action_
 
 static Slot *lookup(void *opaque, int key) {
     BootInstance *actor = opaque;
-    if (key < YYC_unlock_knuckles || key > YYC_fps) unexpected_call();
+    if (key < YYC_unlock_knuckles || key > YYC_score) unexpected_call();
     return actor->variables + key - YYC_unlock_knuckles;
 }
 
@@ -249,9 +256,24 @@ Slot *boot_input_check(BootInstance *self, BootInstance *other, Slot *out, int a
     return out;
 }
 
+Slot *boot_resize_view(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    (void)argv;
+    if (!runtime || !runtime->room || self != other || argc != 0) unexpected_call();
+    runtime->view_width = runtime->room->width;
+    runtime->view_height = runtime->room->height;
+    yyc_release(out);
+    return out;
+}
+
 NATIVE_THUNK(fade_object_create, BootInstance)
+NATIVE_THUNK(fade_step, BootInstance)
+NATIVE_THUNK(fade_alarm0, BootInstance)
+NATIVE_THUNK(fade_alarm1, BootInstance)
 static const NativeBinding fade_bindings[] = {
-    NATIVE_BIND(0x1f43f50, fade_object_create),
+    NATIVE_BIND(0x1f4582c, fade_object_create),
+    NATIVE_BIND(0x1f464c8, fade_step),
+    NATIVE_BIND(0x1f45e90, fade_alarm0),
+    NATIVE_BIND(0x1f4642c, fade_alarm1),
 };
 
 void boot_get_object(int object, int id, int index, Slot *out) {
@@ -268,8 +290,25 @@ Slot *boot_subtract_int(Slot *out, const Slot *value, int delta) {
     return out;
 }
 
-// Adapt scr_fade_to_room's spawn boundary. The original FadeOut and parent
-// Create handlers run synchronously. Its Step/Alarm/Draw GUI remain unbound.
+Slot *boot_subtract_value(Slot *left, const Slot *right) {
+    *left = (Slot){.real = number(left) - number(right)};
+    return left;
+}
+
+int boot_not_equal_int(const Slot *value, int right) {
+    return fabs(number(value) - right) > bridge_epsilon;
+}
+
+void boot_destroy_fade(BootInstance *self, BootInstance *other, int argc, Slot **argv) {
+    if (!runtime || self != &runtime->fade || argc != 0 || argv ||
+        native_event(self->instance.objectIndex, 1, 0) != 0x1f45c30)
+        unexpected_call();
+    fade_destroy(self, other);
+    self->instance.active = false;
+    self->instance.destroyed = true;
+}
+
+// The script creates objFadeRoom, then assigns RoomGoTo after Create returns.
 Slot *boot_fade_request(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
     if (!runtime || self != other || argc != 1 || runtime->next_room >= 0)
         unexpected_call();
@@ -278,13 +317,15 @@ Slot *boot_fade_request(BootInstance *self, BootInstance *other, Slot *out, int 
         unexpected_call();
     BootInstance *fade = &runtime->fade;
     if (!runtime->scene || fade->instance.active ||
-        !native_init_instance(&fade->instance, runtime->game, 1188,
-                              UINT32_MAX, self->instance.x, self->instance.y))
+        !native_init_instance(&fade->instance, runtime->game, 1189,
+                              runtime->game->gen8.lastObj + 1, self->instance.x, self->instance.y))
         unexpected_call();
     fade->methods = self->methods;
     fade->instance.depth = self->instance.depth - 1;
-    NativeActor actor = {&fade->instance, fade, fade_bindings, 1};
+    NativeActor actor = {&fade->instance, fade, fade_bindings,
+                         sizeof(fade_bindings) / sizeof(*fade_bindings)};
     if (!native_spawn(runtime->scene, actor)) unexpected_call();
+    *lookup(fade, YYC_room_target) = (Slot){.real = room};
     runtime->fade_target = room;
     yyc_release(out);
     return out;
@@ -445,11 +486,7 @@ static int exercise_boot(DataWin *game, const Room *start, Room *room, unsigned 
         for (int tick = 1; passed && tick <= (skip_room ? 4 : 277); ++tick) {
             state.action1_pressed = skip_room && (tick == 1 || tick == 3);
             state.sound_request = -1;
-            // The fourth tick tests the spawn during Alarm 8. The new
-            // actor's unbound Step is outside this diagnostic's scope.
-            bool tick_ok = skip_room && tick == 4 ? native_scene_alarms(&scene) :
-                           native_step(actors, scene.count);
-            if (!tick_ok) {
+            if (!native_scene_step(&scene)) {
                 passed = 0;
                 break;
             }
@@ -458,7 +495,7 @@ static int exercise_boot(DataWin *game, const Room *start, Room *room, unsigned 
                     state.next_room < 0 && inst->alarm[8] == (tick == 3 ? 1 : -1) :
                     state.next_room == -1 && state.fade_target > 0 && inst->alarm[8] == -1 &&
                     state.sound_requests == 1 && scene.count == 2 &&
-                    state.fade.instance.createEventFired && state.fade.instance.alarm[0] == 2 &&
+                    state.fade.instance.createEventFired && state.fade.instance.alarm[0] == 4 &&
                     state.fade.variables[YYC_red - YYC_unlock_knuckles].real == 255;
                 if (!passed) {
                     char line[160];
@@ -490,11 +527,19 @@ static int exercise_boot(DataWin *game, const Room *start, Room *room, unsigned 
                 room_report(line);
             }
         }
+        if (passed && skip_room) {
+            unsigned ticks = 0;
+            while (state.fade.instance.active && ticks++ < 120) {
+                if (!native_scene_step(&scene)) { passed = 0; break; }
+            }
+            passed = passed && state.fade.instance.destroyed && state.next_room == state.fade_target;
+            if (!passed) room_report("FAIL: original FadeRoom did not request its destination\n");
+        }
         yyc_release(&boot_utility_value);
         yyc_release(&boot_action_value);
     }
     if (passed && output) *output = *inst;
-    if (passed && skip_room) *skip_room = state.fade_target;
+    if (passed && skip_room) *skip_room = state.next_room;
     yyc_release(&boot_genesis_value);
     yyc_release(&boot_background_value);
     passed &= yyc_live_strings() == 0;
@@ -572,10 +617,30 @@ int startup_prologue_skip(DataWin *game, Room *room, int *target) {
         native_event(state.controller.instance.objectIndex, 3, 0) != 0x2035c98)
         return 0;
 
+    state.audio.instance.objectIndex = 94;  // Persistent objAudioManager from rmStart.
     bind_runtime(&state);
+    *lookup(boot_global, YYC_room_type) = (Slot){.real = -1};
+    *lookup(boot_global, YYC_score) = (Slot){.real = 99};
+    *lookup(&state.audio, YYC_state) = (Slot){.real = 1};
+    int expected_score;
+    switch (room->creationCodeId) {
+        case 2576:
+            presents_create(&state.controller, &state.controller);
+            expected_score = 0;
+            break;
+        case 2579:
+            presents2_create(&state.controller, &state.controller);
+            expected_score = 99;
+            break;
+        default: unexpected_call();
+    }
+    int created = number(lookup(boot_global, YYC_room_type)) == 0 &&
+                  number(lookup(boot_global, YYC_score)) == expected_score &&
+                  number(lookup(&state.audio, YYC_state)) == 0 &&
+                  state.view_width == 400 && state.view_height == 224;
     boot_action_value = yyc_string_new(boot_action_text);
     const NativeActor actor = {&state.controller.instance, &state.controller, prologue_bindings, 1};
-    int ok = native_step(&actor, 1) && state.next_room == -1;
+    int ok = created && native_step(&actor, 1) && state.next_room == -1;
     state.action1_pressed = true;
     ok = ok && native_step(&actor, 1);
     *target = state.next_room;

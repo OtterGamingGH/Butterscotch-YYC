@@ -111,7 +111,7 @@ bool native_create(const NativeActor *actors, unsigned count) {
     return dispatch_all(actors, count, EVENT_CREATE, 0);
 }
 
-bool native_scene_alarms(const NativeScene *scene) {
+static bool native_scene_alarms(const NativeScene *scene) {
     // Match Butterscotch Runner_step: visit alarm slots before instances.
     // An event may arm a later slot and have it decrement on the same tick.
     for (unsigned slot = 0; slot < GML_ALARM_COUNT; ++slot) {
@@ -135,14 +135,15 @@ bool native_alarms(const NativeActor *actors, unsigned count) {
     return native_scene_alarms(&scene);
 }
 
-bool native_step(const NativeActor *actors, unsigned count) {
-    if (!dispatch_all(actors, count, EVENT_STEP, STEP_BEGIN) ||
-        !native_alarms(actors, count) ||
-        !dispatch_all(actors, count, EVENT_STEP, STEP_NORMAL))
+bool native_scene_step(const NativeScene *scene) {
+    const NativeActor *actors = scene->actors;
+    if (!dispatch_all(actors, scene->count, EVENT_STEP, STEP_BEGIN) ||
+        !native_scene_alarms(scene) ||
+        !dispatch_all(actors, scene->count, EVENT_STEP, STEP_NORMAL))
         return false;
 
     // Linear movement is the subset exercised by the boot controller.
-    for (unsigned i = 0; i < count; ++i) {
+    for (unsigned i = 0; i < scene->count; ++i) {
         Instance *inst = actors[i].instance;
         if (!inst->active || inst->destroyed) continue;
         inst->xprevious = inst->x;
@@ -150,7 +151,12 @@ bool native_step(const NativeActor *actors, unsigned count) {
         inst->x += inst->hspeed;
         inst->y += inst->vspeed;
     }
-    return dispatch_all(actors, count, EVENT_STEP, STEP_END);
+    return dispatch_all(actors, scene->count, EVENT_STEP, STEP_END);
+}
+
+bool native_step(const NativeActor *actors, unsigned count) {
+    const NativeScene scene = {(NativeActor *)actors, count, count};
+    return native_scene_step(&scene);
 }
 
 bool native_draw(const NativeActor *actors, unsigned count) {

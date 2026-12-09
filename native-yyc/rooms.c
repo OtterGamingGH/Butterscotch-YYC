@@ -27,7 +27,7 @@ static int test_startup(DataWin *game, int *boot_room, int *presents_room) {
                    (unsigned)target<game->room.count && !strcmp(game->room.rooms[target].name,"rmPresents");
             DataWin_freeRoomPayload(boot);
             if (passed) *presents_room=target;
-            room_report(passed ? "PASS: original boot Alarm 8 spawns objFadeOut, runs inherited Create, and targets rmPresents\n" :
+            room_report(passed ? "PASS: original Boot Alarm 8 spawns objFadeRoom, whose Destroy requests rmPresents\n" :
                                  "FAIL: original boot Action1 transition request\n");
         }
     } else passed=0;
@@ -52,7 +52,7 @@ static int test_title_route(DataWin *game, int room_index, int *title_room, Inst
     }
     if ((unsigned)room_index>=game->room.count ||
         strcmp(game->room.rooms[room_index].name,names[2])) return 0;
-    room_report("PASS: original prologue Action1 steps request rmPresents2 and rmTitleScreen\n");
+    room_report("PASS: original prologue room Create and Action1 Step handlers reach rmTitleScreen\n");
     Room *title=game->room.rooms+room_index;
     DataWin_loadRoomPayload(game,room_index);
     int passed=startup_title_prompt(game,title,prompt);

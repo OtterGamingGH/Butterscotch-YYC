@@ -25,7 +25,7 @@ bool native_init_instance(Instance *, const DataWin *, int object, uint32_t id, 
 bool native_init_placed(Instance *, const DataWin *, const RoomGameObject *);
 bool native_stage_room(Instance *, unsigned capacity, const DataWin *, const Room *);
 bool native_spawn(NativeScene *, NativeActor);
-bool native_scene_alarms(const NativeScene *);
+bool native_scene_step(const NativeScene *);
 
 // The thunk keeps the original event's calling type separate from dispatch.
 #define NATIVE_THUNK(event, ActorType) \

@@ -8,7 +8,8 @@
     X(red, 76) X(green, 77) X(blue, 78) X(fps, 79) \
     X(room_goto, 80) X(layer_get_id, 81) X(layer_set_visible, 82) \
     X(layer_background_get_id, 83) X(layer_background_sprite, 84) X(chance, 85) \
-    X(layer_background_index, 86) X(instance_create_layer, 87) X(room, 88) X(room_next, 89) X(visible, 90) X(depth, 91)
+    X(layer_background_index, 86) X(instance_create_layer, 87) X(room, 88) X(room_next, 89) X(visible, 90) X(depth, 91) \
+    X(room_target, 92) X(delay, 93) X(score, 94)
 
 enum {
 #define BOOT_ENUM(name, code) YYC_##name = code,

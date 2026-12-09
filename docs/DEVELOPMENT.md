@@ -78,7 +78,9 @@ The shared tick runs Begin Step, ascending alarm slots across instances, Step, l
 
 Room staging now initializes every placed instance from the game data and applies authored transforms, layer IDs, and depths. The title test uses that staged data to find the original menu object. Room and placement creation scripts still need their own bindings.
 
-During the boot skip test, original Alarm 8 requests the fade. Its bridge appends an `objFadeOut` instance during the alarm pass and synchronously dispatches its original Create event, including inherited `parFade` Create. The check verifies the new actor, its initial alarm, and the intended room. The diagnostic stops after that alarm pass. The original fade Step, Alarm, and Draw GUI handlers still need bindings before the actor can complete its transition.
+During the boot skip test, original Alarm 8 requests the fade. Its bridge appends an `objFadeRoom` instance during the alarm pass and synchronously dispatches its original Create event, including inherited `parFade` Create. The game then runs the fade actor's Step and Alarm events and queues its destination from the original Destroy handler. The fade's Draw GUI and the exact behavior of the original resize-view script remain outside this check.
+
+The follow-on test executes the original `rmPresents` and `rmPresents2` room Create handlers. It checks room type, score, the persistent audio manager state, and the viewport requested through the Vita bridge, then runs the Action1 steps. The diagnostic uses a scripted press edge and a seeded audio manager instance. It still needs the placed-instance creation scripts, visual presentation loop, and original title End Step implementing the interactive choice.
 
 ## Continue the original title flow
 
@@ -88,6 +90,8 @@ During the boot skip test, original Alarm 8 requests the fade. Its bridge append
 | `objBootUp` Create, Step, and the first two alarms run through 277 neutral-input ticks | Trace the rest of the idle startup and bind the remaining object creation, fade lifecycle, and audio services |
 | The boot compositor draws authored backgrounds and the cartridge from that boot slice | The scripted Action1 branch requests the authored prologue and title rooms. Run those transitions from the normal entry point with the real input path and room creation order |
 | The original `objTSmenu` Alarm 0 and Draw produce the Press Start sprite with a flash-instance fixture | Execute `rmTitleScreen` creation and its full instance lifecycle. Bind the visible `objTSmenu` End Step path and its `scr_zig_to_room` transition actor |
+
+The title input path begins at the original `objTSmenu` End Step (`0x01fc4608` in the pinned ARMv7 binary). Its confirm branch checks visibility and the disabled state, plays the menu cue, and calls `scr_zig_to_room`. That script creates a different transition actor from the boot fade, so the boot fade regression does not exercise title confirmation.
 
 The first acceptance target is a clean launch that reaches the authored title screen, visibly draws it, and uses an original action to enter the correct next menu. Capture the room transition and the frame at the receiving menu. Verify the back path before calling navigation complete. Check the main menu, save selection, and options as separate follow-up milestones, including text and input behavior for the selected language.
 

@@ -259,17 +259,70 @@ def emit_boot(image, event):
                ['title_menu_draw_name', 'trace_cell', 'guard_cell', 'owner_cell']))
 
     print('.section .rodata')
-    label('fade_create_name', 0x7be225, len('gml_Object_objFadeOut_Create_0') + 1)
+    label('fade_create_name', 0x83ebec, len('gml_Object_objFadeRoom_Create_0') + 1)
     label('fade_parent_create_name', 0x81a90e, len('gml_Object_parFade_Create_0') + 1)
     print('.text')
-    event('fade_object_create', 0x1f43f50, 0x294,
-          bind_calls(0x1f43f50, 0x1f441c0, common | {0x22edd30: 'fade_parent_create'}),
-          refs(0x1f441c0, [0x1f43f6c, 0x1f43f74, 0x1f43f80, 0x1f43f8c, 0x1f43fc8,
-                          0x1f44024, 0x1f44078, 0x1f440cc, 0x1f44138],
+    event('fade_object_create', 0x1f4582c, 0x364,
+          bind_calls(0x1f4582c, 0x1f45b64, common | {0x22edd30: 'fade_parent_create'}),
+          refs(0x1f45b64, [0x1f45848, 0x1f45850, 0x1f4585c, 0x1f45868, 0x1f458a8, 0x1f45904,
+                          0x1f45958, 0x1f459ac, 0x1f45a1c, 0x1f45a3c, 0x1f45a9c],
                ['fade_create_name', 'trace_cell', 'guard_cell', 'owner_cell', 'boot_red_cell',
-                'boot_green_cell', 'boot_blue_cell', 'boot_fps_cell', 'boot_alarm_cell']))
+                'boot_green_cell', 'boot_blue_cell', 'boot_fps_cell', 'boot_alarm_cell',
+                'boot_room_target_cell', 'boot_delay_cell']))
     event('fade_parent_create', 0x1f21b7c, 0x190,
           bind_calls(0x1f21b7c, 0x1f21cf8, common | {
               0x22ce0c0: 'boot_get_object', 0x22ce0d0: 'boot_subtract_int'}),
           refs(0x1f21cf8, [0x1f21b98, 0x1f21b9c, 0x1f21ba8, 0x1f21bb4, 0x1f21bc0],
                ['fade_parent_create_name', 'boot_depth_cell', 'trace_cell', 'guard_cell', 'owner_cell']))
+
+    print('.section .rodata')
+    label('fade_step_name', 0x778bc7, len('gml_Object_objFadeRoom_Step_0') + 1)
+    label('fade_alarm0_name', 0x81357b, len('gml_Object_objFadeRoom_Alarm_0') + 1)
+    label('fade_alarm1_name', 0x7d4599, len('gml_Object_objFadeRoom_Alarm_1') + 1)
+    label('fade_destroy_name', 0x7a266a, len('gml_Object_objFadeRoom_Destroy_0') + 1)
+    print('.text')
+    event('fade_step', 0x1f464c8, 0x64c,
+          bind_calls(0x1f464c8, 0x1f46ae0, common),
+          refs(0x1f46ae0, [0x1f464ec, 0x1f464f4, 0x1f46500, 0x1f4650c, 0x1f46518,
+                          0x1f46564, 0x1f466c0, 0x1f46838, 0x1f469c8, 0x1f469f8,
+                          0x1f46a38, 0x1f46a44, 0x1f46ac8],
+               ['fade_step_name', 'boot_red_cell', 'trace_cell', 'guard_cell', 'owner_cell',
+                'epsilon_cell', 'boot_green_cell', 'boot_blue_cell', 'boot_delay_cell',
+                'boot_alarm_cell', 'trace_cell', 'guard_cell', 'trace_cell']))
+    event('fade_alarm0', 0x1f45e90, 0x4fc,
+          bind_calls(0x1f45e90, 0x1f46358, common | {
+              0x22ce060: 'boot_destroy_fade', 0x22ce0e0: 'boot_subtract_value'}),
+          refs(0x1f46358, [0x1f45eb0, 0x1f45eb8, 0x1f45ec4, 0x1f45ed0, 0x1f45ef4, 0x1f45f18,
+                          0x1f45fcc, 0x1f4610c, 0x1f46240, 0x1f46270, 0x1f4629c, 0x1f462b8,
+                          0x1f46348],
+               ['fade_alarm0_name', 'trace_cell', 'guard_cell', 'owner_cell', 'boot_red_cell',
+                'epsilon_cell', 'boot_green_cell', 'boot_blue_cell', 'boot_fps_cell',
+                'boot_alarm_cell', 'guard_cell', 'trace_cell', 'trace_cell']))
+    event('fade_alarm1', 0x1f4642c, 0x9c, {0x1f46488: 'boot_destroy_fade'},
+          refs(0x1f464b8, [0x1f46448, 0x1f4644c, 0x1f46458, 0x1f46464],
+               ['fade_alarm1_name', 'trace_cell', 'guard_cell', 'owner_cell']))
+    event('fade_destroy', 0x1f45c30, 0x1c0,
+          bind_calls(0x1f45c30, 0x1f45dd4, common | {0x22ce070: 'boot_not_equal_int'}),
+          refs(0x1f45dd4, [0x1f45c50, 0x1f45c54, 0x1f45c60, 0x1f45c6c,
+                          0x1f45c7c, 0x1f45d20, 0x1f45d8c],
+               ['fade_destroy_name', 'boot_room_target_cell', 'trace_cell', 'guard_cell',
+                'owner_cell', 'boot_room_goto_cell', 'guard_cell']))
+
+    print('.section .rodata')
+    label('presents_name', 0x7d9504, len('gml_Room_rmPresents_Create') + 1)
+    label('presents2_name', 0x77e039, len('gml_Room_rmPresents2_Create') + 1)
+    print('.text')
+    presentation_calls = common | {0x22ce1a0: 'boot_set_object', 0x22ed050: 'boot_resize_view'}
+    event('presents_create', 0x1569bc4, 0x258,
+          bind_calls(0x1569bc4, 0x1569df0, presentation_calls),
+          refs(0x1569df0, [0x1569be8, 0x1569bec, 0x1569bf8, 0x1569c04, 0x1569c14,
+                          0x1569c3c, 0x1569c5c, 0x1569cb8, 0x1569d88, 0x1569d94, 0x1569de0],
+               ['presents_name', 'boot_global_cell', 'trace_cell', 'guard_cell', 'owner_cell',
+                'boot_room_type_cell', 'boot_score_cell', 'boot_state_cell',
+                'trace_cell', 'guard_cell', 'trace_cell']))
+    event('presents2_create', 0x156a208, 0x1e0,
+          bind_calls(0x156a208, 0x156a3cc, presentation_calls),
+          refs(0x156a3cc, [0x156a22c, 0x156a230, 0x156a23c, 0x156a248, 0x156a258,
+                          0x156a280, 0x156a2e0],
+               ['presents2_name', 'boot_global_cell', 'trace_cell', 'guard_cell', 'owner_cell',
+                'boot_room_type_cell', 'boot_state_cell']))
