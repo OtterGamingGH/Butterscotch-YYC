@@ -9,13 +9,26 @@ Butterscotch-YYC runs selected original compiled ARM32 events from Sonic Triple 
 
 ## Run
 
-Build and install `Butterscotch-YYC.vpk`. It appears as Sonic Triple Trouble 16-bit (title ID STYP00002). Extract your separately prepared standalone data ZIP into `ux0:data/` so that `stt-yyc/assets/game.droid` is under that folder. The data pack contains the complete game asset tree, including all 39 audio groups, translations and original splash and manual images. It uses the Vita-prepared game.droid and STT3 atlases.
+Build and install `Butterscotch-YYC.vpk`. It appears as Sonic Triple Trouble 16-bit (title ID STYP00002). Generate the data ZIP from your local Android 1.2.8 ARMv7 APK using the [data patcher](#prepare-game-data). Extract it into `ux0:data/` so that `stt-yyc/assets/game.droid` is under that folder.
 
 Use the directional pad to move through the menu and Cross to select. **Boot scene** shows the cartridge and boot backgrounds after the native boot alarms. **Robotnik Winter preview** shows the opening section of the first act. Press Circle, Cross or Start inside a preview to return to the title. Press Circle at the title to exit.
 
 **Run diagnostics** runs the full regression checks and exits. Read the results in `ux0:data/stt-yyc-object.txt`. For unattended testing, create an empty `ux0:data/stt-yyc-diagnostics.flag` to run the suite at launch. Remove it to restore the normal title menu.
 
 To capture frames, create an empty `ux0:data/stt-yyc-capture.flag`. The app writes `stt-yyc-title.rgba`, `stt-yyc-boot-alarm.rgba` and `stt-yyc-zone.rgba` under `ux0:data/` when it displays each scene. The full diagnostics also capture the boot backgrounds in `stt-yyc-frame.rgba`. Captures are 960 × 544 in RGBA order.
+
+## Prepare game data
+
+Use Python 3.11 or newer, a host C compiler, and FFmpeg with the `libvorbis` encoder. Install the patcher dependencies and run it from the repository root.
+
+```sh
+python3 -m pip install -r tools/data_patcher/requirements.txt
+python3 tools/data_patcher/patcher.py /path/to/sonic-armv7.apk Butterscotch-YYC-data.zip
+```
+
+The patcher follows the DeltaruneVita workflow of converting a user's original files on their computer. It checks the input release, retains the complete asset tree and 39 audio groups, and produces the Vita-prepared `game.droid` and STT3 texture pages. It reports its per-page texture choices and writes a ZIP ready to extract into `ux0:data/`. Use `--cc gcc` if your host compiler is named `gcc`. Use `--force` when you intend to replace an existing output ZIP.
+
+The patcher and the VPK build are separate commands. The Android libraries are build inputs, and the data ZIP contains the asset tree only. See the [data contract and checks](docs/DEVELOPMENT.md#patcher-and-runtime-data) for maintenance details.
 
 ## Build from source
 
@@ -41,7 +54,7 @@ Start with the [development handoff](docs/DEVELOPMENT.md) for the source map, te
 
 ## Credits
 
-Sonic Triple Trouble 16-Bit and its art by Noah N. Copeland and the Sonic Triple Trouble 16-Bit team. Sonic the Hedgehog belongs to SEGA. ButterscotchRunner/Butterscotch supplies the parser, event tables and instance storage. The renderer uses the VitaSDK community's vita2d and the GXM interface. Wolff's DeltaruneVita supplied the reference for tile culling and tileset addressing. LZ4 by Yann Collet is included with its license. Third-party source licenses accompany the code.
+Sonic Triple Trouble 16-Bit and its art are by Noah N. Copeland and the Sonic Triple Trouble 16-Bit team. Sonic the Hedgehog belongs to SEGA. See [CREDITS.md](CREDITS.md) for the GitHub authors, contributors, upstream projects, and license locations.
 
 For a pixel check of the boot backgrounds, run the following command on a host with Python, Pillow, NumPy and liblz4. The reference reads the two 1.2.8 atlas regions independently and compares RGB values at each of the 89,600 logical pixel centers.
 

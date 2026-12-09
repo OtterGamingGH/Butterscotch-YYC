@@ -15,6 +15,7 @@ Read the [shared agent instructions](../AGENTS.md) before making changes and the
 | Entry point and startup | [probe.c](../native-yyc/probe.c), [rooms.c](../native-yyc/rooms.c), [startup.c](../native-yyc/startup.c), [boot.c](../native-yyc/boot.c) | Preview versus diagnostics entry, room payload lookup, original room selection, boot alarms and steps |
 | Rendering and previews | [graphics.c](../native-yyc/graphics.c), [zone.c](../native-yyc/zone.c), [compare_boot.py](../tests/compare_boot.py) | GXM submission, STT3 texture pages, viewport and culling, framebuffer readback, pixel check |
 | Audio and saves | [audio.c](../native-yyc/audio.c), [save.c](../native-yyc/save.c) | Bounded audio-group streaming, save file naming, isolated path and replacement checks |
+| Host data patcher | [patcher.py](../tools/data_patcher/patcher.py), [media.py](../tools/data_patcher/media.py) | Original APK validation, data transformation, per-page texture policy, audio banks, data ZIP |
 | App assets | [sce_sys](../sce_sys/) | LiveArea template, launch artwork, and manual pages |
 
 ## Reproducible build
@@ -45,6 +46,16 @@ The build script preserves relocations and leaves room for metadata that `vita-e
 | `ux0:data/stt-yyc-object.txt` | Runtime and diagnostic log. Preserve each run's log before the next launch |
 
 A raw `.rgba` capture is 960 × 544 with four bytes per pixel in RGBA order. Enable surface synchronization in Vita3K for framebuffer-readback tests. Use the emulator's configured Vita filesystem to find the `ux0` paths.
+
+## Patcher and runtime data
+
+The host [patcher](../tools/data_patcher/patcher.py) is the source of the installable ZIP. It accepts the pinned original Android 1.2.8 ARMv7 APK, identified by SHA-256. Use the command in the [README](../README.md#prepare-game-data) to generate fresh runtime data. The ZIP starts at `stt-yyc/assets/` and keeps the original asset filenames, localization data, all 39 audio groups, the updated `game.droid`, and `atlases.bin`. It contains no Android libraries. Runtime dependencies remain separate from host patcher dependencies.
+
+- **Textures.** The patcher decodes the original TXTR pages and preserves the 28 texture page IDs, replacing embedded image payloads with page markers. The STT3 file holds a header, page directory and LZ4 blocks. The encoder protects selected UI and font pages and evaluates BC3 against the decoded original on black and white backgrounds. It uses swizzled BC3 where error stays within policy, RGBA4444 where it does not, and P8 for eligible small palettes. Use `graphics.c` as the reader reference.
+- **Audio.** The patcher rebuilds AUDO offsets and sizes while retaining SOND resource ordering and sample IDs. It retains existing Vorbis data and converts selected PCM tracks for bounded streaming. The existing resampling policy checks its error threshold before reducing other PCM samples. Check `audio.c` and the SOND/AUDO offsets together if you change the bank layout.
+- **Build/runtime boundary.** The patcher carries forward the existing shader-metadata transformation in `game.droid` for compatibility with the current data pack. The native GXM preview does not load the Android shader programs.
+
+Update the patcher in the same change whenever the VPK expects different external data. Check `unzip -t`, verify the member layout, boot Vita3K with the new pack, and exercise the resource paths affected by the change. Use the pixel check below when changing texture policy. For audio changes, check stream format, duration, and real playback as well as file size.
 
 ## Verification checklist
 

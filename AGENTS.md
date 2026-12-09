@@ -24,6 +24,12 @@ These instructions apply throughout the repository. Start with the [README](READ
 - Reuse the Butterscotch parser, event tables, and instance storage. Preserve event order, room-transition timing, and cleanup when an operation fails. Reuse the native GXM path in `graphics.c` for scene rendering.
 - Keep art and audio fidelity as a baseline for performance work. Compare the same scene, camera, inputs, and settings before and after a change. Treat emulator timing as emulator timing and use hardware measurements for Vita frame-rate claims.
 
+## Keep the data patcher current
+
+- Whenever a change affects external data, update the [data patcher](tools/data_patcher/patcher.py) and the affected generation code in the same change. This includes changes to expected files or paths, GameMaker container edits, resource IDs, atlas headers or formats, texture policy, audio bank layout, localization data, and generated configuration.
+- Generate a new ZIP from the supported original APK. Check the ZIP inventory and test the runtime against that freshly generated pack rather than an older local copy. When changing a layout or asset transformation, verify that the packaged runtime reads the new output before calling the change complete.
+- Document intentional format changes and any requirement to regenerate an existing user's data. Keep the patcher source, input checks, and dependency list in Git. Keep APKs and generated data ZIPs external.
+
 ## Build, verify, and publish
 
 - Use the build invocation in the [development handoff](docs/DEVELOPMENT.md#reproducible-build) and inspect the VPK built by that invocation. Record the input version, build revision, and environment for runtime checks.
