@@ -26,7 +26,8 @@ static sf_count_t read_slice(void *dst,sf_count_t count,void *ctx) {
 static int read32(FILE *f,uint32_t *value) { return fread(value,4,1,f)==1; }
 static int open_sample(Slice *s,Sound *sound) {
     char path[128];
-    snprintf(path,sizeof(path),"ux0:data/stt-yyc/assets/audiogroup%d.dat",sound->audioGroup);
+    if (!sound->audioGroup) strcpy(path,"ux0:data/stt-yyc/assets/game.droid");
+    else snprintf(path,sizeof(path),"ux0:data/stt-yyc/assets/audiogroup%d.dat",sound->audioGroup);
     s->file=fopen(path,"rb");
     if (!s->file) return 0;
     if (fseek(s->file,0,SEEK_END)) return 0;
@@ -86,4 +87,107 @@ int test_audio(DataWin *dw) {
     }
     if (ok && nonzero) room_report("PASS: streamed 49152 stereo frames from bgmSPZact1NoDrums to Vita audio\n");
     return ok && nonzero;
+}
+
+// Stream the title track on a dedicated output thread. The two short menu
+// cues are mono 32 kHz PCM in the embedded AUDO bank.
+#include <psp2/kernel/threadmgr.h>
+#include <stdatomic.h>
+
+static SceUID music_thread = -1;
+static atomic_int cue, stopping, fading;
+static DataWin *music_game;
+
+static SNDFILE *open_voice(unsigned id, Slice *slice, SF_INFO *info) {
+    SF_VIRTUAL_IO io={length,seek_slice,read_slice,NULL,tell};
+    if (id>=music_game->sond.count || !open_sample(slice,music_game->sond.sounds+id)) return NULL;
+    return sf_open_virtual(&io,SFM_READ,info,slice);
+}
+
+static int music_worker(SceSize size,void *arg) {
+    Slice slices[3]={0};
+    SF_INFO formats[3]={0};
+    SNDFILE *voices[3]={0};
+    const int ids[]={252,96,122};
+    int port=-1;
+    for (int i=0;i<3;i++) {
+        voices[i]=open_voice(ids[i],slices+i,formats+i);
+        if (!voices[i] || formats[i].samplerate!=(i ? 32000 : 44100) ||
+            formats[i].channels!=(i ? 1 : 2)) goto cleanup;
+    }
+    port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,512,44100,SCE_AUDIO_OUT_MODE_STEREO);
+    if (port<0) goto cleanup;
+    room_report("Title music and two menu cues ready from game.droid\n");
+    int16_t pcm[1024], effect[384];
+    int gain=44100, active=0, phase=0, carry=0;
+    while (!atomic_load(&stopping)) {
+        int request=atomic_exchange(&cue,0);
+        if (request) {
+            active=request;
+            phase=carry=0;
+            if (sf_seek(voices[active],0,SEEK_SET)<0) active=0;
+        }
+        int fade=atomic_load(&fading);
+        if (!active && !gain) { sceKernelDelayThread(5000); continue; }
+        memset(pcm,0,sizeof(pcm));
+        if (gain) {
+            int read=sf_readf_short(voices[0],pcm,512);
+            if (read<512) fade=1;
+        }
+        int samples=0;
+        if (active) {
+            int need=(phase+512*320+440)/441;
+            samples=carry+sf_readf_short(voices[active],effect+carry,need-carry);
+            if (samples<need) active=0;
+        }
+        for (int i=0;i<512;i++) {
+            int index=phase/441;
+            int fx=index<samples ? effect[index] : 0;
+            phase+=320;
+            if (fade && gain) --gain;
+            for (int j=2*i;j<2*i+2;j++) {
+                int sample=pcm[j]*gain/44100+fx;
+                pcm[j]=sample>32767 ? 32767 : sample< -32768 ? -32768 : sample;
+            }
+        }
+        carry=active && phase/441<samples;
+        if (carry) effect[0]=effect[phase/441];
+        phase%=441;
+        if (sceAudioOutOutput(port,pcm)<0) break;
+    }
+cleanup:
+    if (port>=0) { sceAudioOutOutput(port,NULL); sceAudioOutReleasePort(port); }
+    for (int i=0;i<3;++i) {
+        if (voices[i]) sf_close(voices[i]);
+        if (slices[i].file) fclose(slices[i].file);
+    }
+    return port<0;
+}
+
+void menu_audio_start(DataWin *dw) {
+    if (music_thread>=0) return;
+    music_game=dw;
+    atomic_store(&stopping,0);
+    atomic_store(&cue,0);
+    atomic_store(&fading,0);
+    music_thread=sceKernelCreateThread("Menu audio",music_worker,0x10000100,256*1024,0,0,NULL);
+    if (music_thread>=0 && sceKernelStartThread(music_thread,0,NULL)<0) {
+        sceKernelDeleteThread(music_thread);
+        music_thread=-1;
+    }
+}
+
+void menu_audio_play(int sound) {
+    if (music_thread>=0 && (sound==96 || sound==122)) atomic_store(&cue,sound==96 ? 1 : 2);
+}
+
+void menu_audio_fade(void) { atomic_store(&fading,1); }
+
+void menu_audio_stop(void) {
+    if (music_thread<0) return;
+    atomic_store(&stopping,1);
+    sceKernelWaitThreadEnd(music_thread,NULL,NULL);
+    sceKernelDeleteThread(music_thread);
+    music_thread=-1;
+    music_game=NULL;
 }

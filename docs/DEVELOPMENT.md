@@ -1,6 +1,6 @@
 # Development handoff
 
-The current source is an experimental Vita preview of Sonic Triple Trouble 16-Bit 1.2.8. The runtime can execute selected original ARM32 game handlers and render scene previews. The original boot-to-title flow, menu navigation, playable levels, and game progress are open implementation work.
+The current source is an experimental Vita preview of Sonic Triple Trouble 16-Bit 1.2.8. The runtime can execute selected original ARM32 game handlers and render scene previews. Normal launch starts at the title. The complete boot sequence, destination screens, playable levels and progress remain open.
 
 Read the [shared agent instructions](../AGENTS.md) before making changes and the [native runtime notes](../native-yyc/README.md) for a summary of the relinking approach.
 
@@ -21,7 +21,7 @@ Read the [shared agent instructions](../AGENTS.md) before making changes and the
 
 ## Reproducible build
 
-Use a soft-float VitaSDK with the `arm-vita-eabi` toolchain, including GNU binutils, plus vita2d, libsndfile, libogg, libvorbis, and FLAC. The build also needs Python 3 and a POSIX shell. Start from the root of this repository and use the matching 1.2.8 build inputs from your local game copy. The Android build input is `lib/armeabi-v7a/libyoyo.so`. Use the corresponding `assets/game.droid` for registry generation. The extractor lists the accepted SHA-256 values.
+Use a soft-float VitaSDK with the `arm-vita-eabi` toolchain, including GNU binutils, plus vita2d, libsndfile, libogg, libvorbis, FLAC, Opus, mpg123 and LAME. The build also needs Python 3 and a POSIX shell. Start from the root of this repository and use the matching 1.2.8 build inputs from your local game copy. The Android build input is `lib/armeabi-v7a/libyoyo.so`. Use the corresponding `assets/game.droid` for registry generation. The extractor lists the accepted SHA-256 values.
 
 ```sh
 export VITASDK=/absolute/path/to/vitasdk
@@ -60,7 +60,7 @@ Update the patcher in the same change whenever the VPK expects different externa
 
 ## Verification checklist
 
-1. **Ordinary boot.** Install the freshly built VPK and use an isolated test data setup with the matching assets. Launch with the diagnostics marker absent. Confirm the preview menu appears, navigate with the D-pad and Cross, return from both previews, and verify exit. Record any scripted inputs used to exercise this.
+1. **Ordinary boot.** Install the freshly built VPK and use an isolated test data setup with the matching assets. Launch with the diagnostics marker absent. Confirm Press Start appears. Use Cross, Down and Up, then open Main Game. Test Circle and Back separately. Use Select for the preview and verify exit. Record any scripted inputs used to exercise this.
 2. **Runtime regression.** Select **Run diagnostics** or use the diagnostics marker. Check the log through to its final result and capture the process exit status when available. The previously verified baseline ends with `PASS: 4800 frame comparisons, 0 mismatches` and separately reports room, native boot alarms, the scripted prologue route, title prompt, audio streaming, rendering/readback, and save coverage.
 3. **Pixel comparison.** Enable captures and run diagnostics. Compare the `stt-yyc-frame.rgba` diagnostic boot-background frame with the same atlas input. The script requires Python, Pillow, NumPy, and `liblz4.so.1` on the host. A match establishes agreement for the sampled 400 × 224 background pixels in this scene.
 
@@ -74,13 +74,13 @@ Update the patcher in the same change whenever the VPK expects different externa
 
 The lifecycle driver uses Butterscotch's `Instance` and inherited event resolution. It receives a fixed set of actor adapters and uses the resolved event addresses to select native handlers. The handlers retain their existing typed YYC ABI views. A missing event is skipped. A resolved event without a binding produces a diagnostic with the object, event, subtype, and original address.
 
-The shared tick runs Begin Step, ascending alarm slots across instances, Step, linear movement, then End Step. Draw dispatch respects instance visibility. The startup ring, boot controller, and prologue tests use this tick. The title test exercises the alarm and draw phases while the original End Step still needs bindings. The tests use initial state from the authored room placements and retain their existing independent checks for timing and transitions.
+The shared tick runs Begin Step, ascending alarm slots across instances, Step, linear movement, then End Step. Draw dispatch respects instance visibility. The startup ring, boot controller, and prologue tests use this tick. The title tests exercise Create, Alarm, End Step and Draw. The main menu uses the same scene scheduler. The tests use initial state from the authored room placements and retain their existing independent checks for timing and transitions.
 
-Room staging now initializes every placed instance from the game data and applies authored transforms, layer IDs, and depths. The title test uses that staged data to find the original menu object. Room and placement creation scripts still need their own bindings.
+Room staging now initializes every placed instance from the game data and applies authored transforms, layer IDs, and depths. The title test uses that staged data to find the original menu object. The title and main menu room and placement scripts are linked by the pinned addresses in boot_extract.py.
 
 During the boot skip test, original Alarm 8 requests the fade. Its bridge appends an `objFadeRoom` instance during the alarm pass and synchronously dispatches its original Create event, including inherited `parFade` Create. The game then runs the fade actor's Step and Alarm events and queues its destination from the original Destroy handler. The fade's Draw GUI and the exact behavior of the original resize-view script remain outside this check.
 
-The follow-on test executes the original `rmPresents` and `rmPresents2` room Create handlers. It checks room type, score, the persistent audio manager state, and the viewport requested through the Vita bridge, then runs the Action1 steps. The diagnostic uses a scripted press edge and a seeded audio manager instance. It still needs the placed-instance creation scripts, visual presentation loop, and original title End Step implementing the interactive choice.
+The follow-on test executes the original `rmPresents` and `rmPresents2` room Create handlers. It checks room type, score, the persistent audio manager state, and the viewport requested through the Vita bridge, then runs the Action1 steps. The diagnostic uses a scripted press edge and a seeded audio manager instance. The prologue placement scripts and visual presentation loop remain pending.
 
 ## Continue the original title flow
 
@@ -89,10 +89,13 @@ The follow-on test executes the original `rmPresents` and `rmPresents2` room Cre
 | `rmStart` Create selects a room using the original code and unlock flags | Finish the required startup controllers and room or instance creation hooks |
 | `objBootUp` Create, Step, and the first two alarms run through 277 neutral-input ticks | Trace the rest of the idle startup and bind the remaining object creation, fade lifecycle, and audio services |
 | The boot compositor draws authored backgrounds and the cartridge from that boot slice | The scripted Action1 branch requests the authored prologue and title rooms. Run those transitions from the normal entry point with the real input path and room creation order |
-| The original `objTSmenu` Alarm 0 and Draw produce the Press Start sprite with a flash-instance fixture | Execute `rmTitleScreen` creation and its full instance lifecycle. Bind the visible `objTSmenu` End Step path and its `scr_zig_to_room` transition actor |
+| The title placement scripts, room Create and objTSmenu End Step request rmMainMenu | Run objTS_Setup and the animated title actors. Implement the objZigZagClose lifecycle and drawing |
+| parMenuObject Create, alarms 0–3, Step, User 0, Draw and the original scr_draw_menu_item drive the English menus | Replace the deferred NextMenu handoff with the original Destroy iterator. Add palette swaps, other languages and remaining sound effects |
 
-The title input path begins at the original `objTSmenu` End Step (`0x01fc4608` in the pinned ARMv7 binary). Its confirm branch checks visibility and the disabled state, plays the menu cue, and calls `scr_zig_to_room`. That script creates a different transition actor from the boot fade, so the boot fade regression does not exercise title confirmation.
+The normal path starts at room 13. Cross and Start reach the original End Step at `0x01fc4608`. Its call to `scr_zig_to_room` creates a native transition instance and assigns the target. The room handoff currently occurs after the event. The transition animation is still pending. External data format and the save directory are unchanged.
 
-The first acceptance target is a clean launch that reaches the authored title screen, visibly draws it, and uses an original action to enter the correct next menu. Capture the room transition and the frame at the receiving menu. Verify the back path before calling navigation complete. Check the main menu, save selection, and options as separate follow-up milestones, including text and input behavior for the selected language.
+The four next room targets are `rmDataSelect` (15), `rmFreePlaySelectCharacter` (21), `rmMenuOptions` (19) and `rmMultiplayerSelectMode` (22). The suite checks those IDs. Destination code must run and render before claiming support. Start with the data selector and its room Create and placement scripts. Keep the existing fallback until the new room can return safely.
+
+The menu bridge supports flat arrays for specific variable slots and scoped English translation keys. It does not implement a general array or JSON runtime. The generated relinker resolves PC-relative table loads in each pinned ARM body and rejects unknown references. Check new script call signatures, especially soft-float arguments, before adding entries to its address map.
 
 When a call stops at an unsupported boundary, find the actual ARM caller and inspect its arguments and subsequent use of the return value. Verify whether the service needs object state, a defined return value, side effects, or several of these. Add the binding and rerun the same event path before expanding coverage. A mapped symbol or an image resembling a scene is insufficient evidence that the original menu ran.

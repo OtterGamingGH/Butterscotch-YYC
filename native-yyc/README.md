@@ -1,6 +1,6 @@
 # Sonic YYC object test
 
-Install Butterscotch-YYC.vpk as its own application (STYP00002) and extract the standalone data ZIP into ux0:data/. The app starts at the Vita preview menu. Select **Run diagnostics** to exercise the ARMv7 event, room, graphics, save and audio checks. The suite writes results to ux0:data/stt-yyc-object.txt and exits. In Vita3K enable surface synchronization for framebuffer readback. See the project README for capture and unattended diagnostic flags.
+Install Butterscotch-YYC.vpk as its own application (STYP00002) and extract the standalone data ZIP into ux0:data/. The app starts in rmTitleScreen. Press Select to reach the Vita preview menu. Select **Run diagnostics** to exercise the ARMv7 event, room, graphics, save and audio checks. The suite writes results to ux0:data/stt-yyc-object.txt and exits. In Vita3K enable surface synchronization for framebuffer readback. See the project README for capture and unattended diagnostic flags.
 
 ## What executes
 
@@ -20,8 +20,8 @@ The build produces build/Butterscotch-YYC.vpk and build/events.csv. The extracto
 
 ## Scope
 
-The independent app runs the original startup branch selection, the ring object events and the boot controller through its first two alarms. The early boot slice consumes neutral input, collects cue IDs at the audio boundary and uses the room's authored viewport. The remaining controllers, boot room creation, later alarms, the original game menu, gameplay and progress serialization still require native runtime bindings. The save regression exercises the original filename function and safe file replacement under `ux0:data/SonicSaves/`.
+The independent app runs the original startup branch selection, the ring object events and the boot controller through its first two alarms. The early boot slice consumes neutral input, collects cue IDs at the audio boundary and uses the room's authored viewport. The remaining controllers, boot room creation, later alarms, the destination screens, gameplay and progress serialization still require native runtime bindings. The save regression exercises the original filename function and safe file replacement under `ux0:data/SonicSaves/`.
 
-The original Action1 handlers are also bound for the boot skip and both introductions. The regression follows the original room requests into `rmTitleScreen` and exercises `objTSmenu` visibility and Draw using its placed instance. The flash actor is represented by a fixture. The fade request is captured at the script boundary. These tests cover the original Press Start sprite submission while full title entry and navigation remain separate runtime work.
+The original Action1 handlers are also bound for the boot skip and both introductions. The regression follows the original room requests into `rmTitleScreen` and exercises `objTSmenu` visibility and Draw using its placed instance. The flash actor is represented by a fixture. The title and mode selector also run on the normal entry path. The diagnostics exercise both confirm inputs, selection changes, entering and leaving the Main Game submenu and the four destination requests. The boot fade lifecycle and the title zigzag transition use distinct objects. Only the former runs through Destroy.
 
 Game by Noah N. Copeland and contributors. Butterscotch source subset from ButterscotchRunner/Butterscotch at 6d72972be623e13c7871e233d508cdccec260eff (license in butterscotch/LICENSE). LZ4 source and license in lz4/. Game art comes from the installed game data. Built with VitaSDK and tested with Vita3K.

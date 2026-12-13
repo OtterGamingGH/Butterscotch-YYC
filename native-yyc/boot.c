@@ -8,7 +8,7 @@
 typedef struct {
     Slot *(*const *methods)(void *, int);
     Instance instance;
-    Slot variables[YYC_score - YYC_unlock_knuckles + 1];
+    Slot variables[YYC_floor - YYC_unlock_knuckles + 1];
 } BootInstance;
 
 typedef struct {
@@ -22,7 +22,13 @@ typedef struct {
     int fade_target;
     int next_room;
     int sound_request;
-    bool action1_pressed;
+    bool action1_pressed, start_pressed;
+    int font, music, gain_ms;
+    unsigned context_depth, keys, option_count;
+    int align, colour, confirmed, palette;
+    MenuCommand commands[32];
+    char translations[9][64];
+    Slot elements[7][11];
     unsigned sound_requests;
     Instance *transient;
     const Instance *placed;
@@ -64,7 +70,7 @@ Slot boot_genesis_value, boot_background_value, boot_utility_value, boot_action_
 
 static Slot *lookup(void *opaque, int key) {
     BootInstance *actor = opaque;
-    if (key < YYC_unlock_knuckles || key > YYC_score) unexpected_call();
+    if (key < YYC_unlock_knuckles || key > YYC_floor) unexpected_call();
     return actor->variables + key - YYC_unlock_knuckles;
 }
 
@@ -85,6 +91,8 @@ int boot_truth(const Slot *value) {
 
 SOFT int boot_compare(const Slot *left, const Slot *right, double eps, int mode) {
     if (mode != 0 && mode != 1) unexpected_call();
+    if (left->kind == 5 || right->kind == 5)
+        return left->kind == right->kind ? 0 : (left->kind == 5 ? -1 : 1);
     double delta = number(left) - number(right);
     return fabs(delta) <= eps ? 0 : (delta < 0 ? -1 : 1);
 }
@@ -101,6 +109,8 @@ void boot_set_builtin(BootInstance *actor, int id, int index, const Slot *value)
     if (index != INT_MIN) unexpected_call();
     float scalar = (float)number(value);
     switch (id) {
+        case YYC_x: inst->x = scalar; break;
+        case YYC_ystart: inst->ystart = scalar; break;
         case YYC_y: inst->y = scalar; break;
         case YYC_depth: inst->depth = (int)scalar; break;
         case YYC_visible: inst->visible = boot_truth(value); break;
@@ -167,9 +177,107 @@ void boot_goto_next(void) {
     runtime->next_room = next;
 }
 
+extern Slot *game_init(BootInstance *, BootInstance *, Slot *, int, Slot **);
+extern Slot *game_confirm(BootInstance *, BootInstance *, Slot *, int, Slot **);
+extern Slot *game_return(BootInstance *, BootInstance *, Slot *, int, Slot **);
+extern Slot *main_init(BootInstance *, BootInstance *, Slot *, int, Slot **);
+extern Slot *main_confirm(BootInstance *, BootInstance *, Slot *, int, Slot **);
+
 Slot *boot_legacy_call(BootInstance *self, BootInstance *other, Slot *out, int argc,
                        int function, Slot **args) {
     if (!runtime || self != other) unexpected_call();
+    if (function == YYC_instance_create_depth) {
+        Instance *inst = &runtime->fade.instance;
+        if (argc != 4 || inst->active || id_number(args[3]) != 1277 ||
+            !native_init_instance(inst, runtime->game, 1277, runtime->game->gen8.lastObj + 1,
+                                  number(args[0]), number(args[1]))) unexpected_call();
+        inst->depth = number(args[2]);
+        *out = (Slot){.real = inst->instanceId};
+        return out;
+    }
+    if (function == YYC_floor && argc == 1) {
+        *out = (Slot){.real = floor(number(args[0]))};
+        return out;
+    }
+    if (function == YYC_string_lower && argc == 1) {
+        char text[64];
+        snprintf(text, sizeof(text), "%s", yyc_string_text(args[0]));
+        for (char *p = text; *p; ++p) if (*p >= 'A' && *p <= 'Z') *p += 'a' - 'A';
+        yyc_release(out);
+        *out = yyc_string_new(text);
+        return out;
+    }
+    if (function == YYC_audio_group_load && argc == 1 && id_number(args[0]) == 16) {
+        // Competition requests this bank before changing rooms. Record the request only.
+        runtime->sound_request = -16;
+        yyc_release(out);
+        return out;
+    }
+    if (function == YYC_script_execute) {
+        if (argc != 1) unexpected_call();
+        int script = id_number(args[0]);
+        if (script == YYC_menu_main_game_init) return game_init(self, other, out, 0, NULL);
+        if (script == YYC_game_return) return game_return(self, other, out, 0, NULL);
+        if (script == YYC_game_confirm) return game_confirm(self, other, out, 0, NULL);
+        if (script == YYC_menu_main_menu_init) return main_init(self, other, out, 0, NULL);
+        if (script == YYC_menu_main_menu_confirm) {
+            runtime->confirmed = id_number(lookup(self, YYC_options_id)) + 1;
+            return main_confirm(self, other, out, 0, NULL);
+        }
+        unexpected_call();
+    }
+    if (function == YYC_array_length && argc == 1) {
+        *out = (Slot){.real = runtime->option_count};
+        return out;
+    }
+    if (function == YYC_lerp && argc == 3) {
+        double a = number(args[0]);
+        *out = (Slot){.real = a + (number(args[1]) - a) * number(args[2])};
+        return out;
+    }
+    if (function == YYC_dsin && argc == 1) {
+        *out = (Slot){.real = sin(number(args[0]) * (3.141592653589793 / 180))};
+        return out;
+    }
+    if (function == YYC_draw_get_font && !argc) {
+        *out = (Slot){.real = runtime->font};
+        return out;
+    }
+    if (function == YYC_sprite_get_height && argc == 1) {
+        int sprite = id_number(args[0]);
+        if ((unsigned)sprite >= runtime->game->sprt.count) unexpected_call();
+        *out = (Slot){.real = runtime->game->sprt.sprites[sprite].height};
+        return out;
+    }
+    if ((function == YYC_camera_get_view_width || function == YYC_camera_get_view_x) &&
+        argc == 1 && !id_number(args[0])) {
+        *out = (Slot){.real = function == YYC_camera_get_view_width ? runtime->room->width : 0};
+        return out;
+    }
+    if (function == YYC_string_width) {
+        if (argc != 1) unexpected_call();
+        if (runtime->font>=2170 && runtime->font<=2172) {
+            int advance = runtime->font==2170 ? 14 : runtime->font==2171 ? 10 : 20;
+            *out = (Slot){.real = advance * strlen(yyc_string_text(args[0]))};
+            return out;
+        }
+        if ((unsigned)runtime->font >= runtime->game->font.count) unexpected_call();
+        const Font *font = runtime->game->font.fonts + runtime->font;
+        int width = 0;
+        for (const unsigned char *p = (const unsigned char *)yyc_string_text(args[0]); *p; ++p) {
+            if (*p >= 128 || !font->glyphLUT[*p]) unexpected_call();
+            width += font->glyphLUT[*p]->shift;
+        }
+        *out = (Slot){.real = width};
+        return out;
+    }
+    if (function == YYC_audio_sound_gain) {
+        if (argc != 3 || id_number(args[0]) != 252 || number(args[1]) != 0) unexpected_call();
+        runtime->gain_ms = id_number(args[2]);
+        menu_audio_fade();
+        *out = boot_undefined;
+        return out;
+    }
     int expected = (function == YYC_layer_set_visible || function == YYC_layer_background_sprite ||
                     function == YYC_layer_background_index) ? 2 : 1;
     if (argc != expected) unexpected_call();
@@ -229,6 +337,9 @@ void boot_get_builtin(BootInstance *actor, int id, int index, Slot *out, int one
     if (index != INT_MIN || one || two) unexpected_call();
     double value = 0;
     switch (id) {
+        case YYC_visible: value = actor->instance.visible; break;
+        case YYC_x: value = actor->instance.x; break;
+        case YYC_ystart: value = actor->instance.ystart; break;
         case YYC_y: value = actor->instance.y; break;
         case YYC_vspeed: value = actor->instance.vspeed; break;
         default: unexpected_call();
@@ -238,7 +349,10 @@ void boot_get_builtin(BootInstance *actor, int id, int index, Slot *out, int one
 }
 
 void boot_read_undefined(BootInstance *actor, int id, int index, Slot *out) {
-    if (!runtime || !actor || index != INT_MIN) unexpected_call();
+    if (!runtime || !actor) unexpected_call();
+    if (id == YYC_view_camera && index == 0) { *out = (Slot){0}; return; }
+    if (id == YYC_room_height) { *out = (Slot){.real = runtime->room->height}; return; }
+    if (index != INT_MIN) unexpected_call();
     yyc_release(out);
     if (id == YYC_room && runtime->room)
         *out = (Slot){.real = runtime->room - runtime->game->room.rooms};
@@ -249,10 +363,18 @@ void boot_read_undefined(BootInstance *actor, int id, int index, Slot *out) {
 // Expose the Action1 press edge to the original input-check call.
 Slot *boot_input_check(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
     if (!runtime || self != other || argc != 2 ||
-        strcmp(yyc_string_text(argv[0]), "Action1") || argv[1]->kind != 5)
+        argv[1]->kind != 5)
         unexpected_call();
     yyc_release(out);
-    *out = (Slot){.kind = 13, .real = runtime->action1_pressed};
+    const char *action = yyc_string_text(argv[0]);
+    if (!strcmp(action, "Up") || !strcmp(action, "Down") || !strcmp(action, "Action2")) {
+        unsigned mask = !strcmp(action, "Up") ? 4 : !strcmp(action, "Down") ? 8 : 16;
+        *out = (Slot){.kind = 13, .real = !!(runtime->keys & mask)};
+        return out;
+    }
+    if (strcmp(action, "Action1") && strcmp(action, "Start")) unexpected_call();
+    *out = (Slot){.kind = 13, .real = !strcmp(action, "Start") ?
+                   runtime->start_pressed : runtime->action1_pressed};
     return out;
 }
 
@@ -341,6 +463,7 @@ Slot *boot_audio_request(BootInstance *self, BootInstance *other, Slot *out, int
         if ((unsigned)sound >= runtime->game->sond.count || !runtime->game->sond.sounds[sound].name)
             unexpected_call();
         runtime->sound_request = sound;
+        menu_audio_play(sound);
     }
     yyc_release(out);
     return out;
@@ -348,7 +471,10 @@ Slot *boot_audio_request(BootInstance *self, BootInstance *other, Slot *out, int
 
 void *boot_get_static(int script) {
     // Chance materializes a script-static scope without reading or writing it.
-    if (script != YYC_chance || !runtime) unexpected_call();
+    if (!runtime || (script != YYC_chance && script != YYC_zig_to_room &&
+        script != YYC_menu_main_menu_init && script != YYC_menu_main_menu_confirm &&
+        script != YYC_sin_oscillate && script != YYC_menu_main_game_init &&
+        script != YYC_game_confirm && script != YYC_game_return && script != YYC_draw_option)) unexpected_call();
     return &runtime->global;
 }
 
@@ -413,6 +539,14 @@ NATIVE_THUNK(boot_object_alarm1, BootInstance)
 NATIVE_THUNK(boot_object_alarm8, BootInstance)
 NATIVE_THUNK(boot_object_step, BootInstance)
 NATIVE_THUNK(prologue_step, BootInstance)
+extern void title_room_create(BootInstance *, BootInstance *);
+extern void title_circle(BootInstance *, BootInstance *);
+extern void title_logo(BootInstance *, BootInstance *);
+extern void title_tails(BootInstance *, BootInstance *);
+extern void title_create(BootInstance *, BootInstance *);
+extern void title_step(BootInstance *, BootInstance *);
+NATIVE_THUNK(title_create, BootInstance)
+NATIVE_THUNK(title_step, BootInstance)
 NATIVE_THUNK(title_menu_alarm0, BootInstance)
 NATIVE_THUNK(title_menu_draw, BootInstance)
 
@@ -424,6 +558,8 @@ static const NativeBinding boot_bindings[] = {
     NATIVE_BIND(0x1fa1928, boot_object_step),
 };
 static const NativeBinding title_bindings[] = {
+    NATIVE_BIND(0x1fc2b90, title_create),
+    NATIVE_BIND(0x1fc4608, title_step),
     NATIVE_BIND(0x1fc4380, title_menu_alarm0),
     NATIVE_BIND(0x1fc5b54, title_menu_draw),
 };
@@ -648,4 +784,353 @@ int startup_prologue_skip(DataWin *game, Room *room, int *target) {
     runtime = NULL;
     boot_global = NULL;
     return ok && state.next_room >= 0 && yyc_live_strings() == 0;
+}
+
+// Flat arrays for objTSmenu and parMenuObject are owned by the active room.
+extern const char title_text[];
+Slot title_strings[10];
+
+Slot *title_element(Slot *slot, int index) {
+    const int keys[] = {YYC_letters, YYC_yy, YYC_y_spd, YYC_y_timer, YYC_options, YYC_move_x, YYC_description};
+    if ((unsigned)index >= 11) unexpected_call();
+    for (unsigned i = 0; i < 7; ++i)
+        if (slot == lookup(&runtime->controller, keys[i])) {
+            Slot *base = runtime->elements[i];
+            if (i == 4 && runtime->option_count <= (unsigned)index) runtime->option_count = index + 1;
+            memcpy(&slot->real, &base, sizeof(base));
+            return base + index;
+        }
+    unexpected_call();
+    return NULL;
+}
+
+void title_push(void *owner) {
+    if (!runtime || !owner || ++runtime->context_depth > 8) unexpected_call();
+}
+
+void title_pop(unsigned count) {
+    if (!runtime || runtime->context_depth < count) unexpected_call();
+    runtime->context_depth -= count;
+}
+
+SOFT Slot *title_multiply(Slot *out, const Slot *value, double factor) {
+    *out = (Slot){.real = number(value) * factor};
+    return out;
+}
+
+SOFT Slot *title_divide(Slot *out, const Slot *value, double divisor) {
+    if (!divisor) unexpected_call();
+    return title_multiply(out, value, 1 / divisor);
+}
+
+int title_index(const Slot *value) { return id_number(value); }
+
+void title_font(int font) {
+    if ((unsigned)font >= runtime->game->font.count && (font<2170 || font>2172)) unexpected_call();
+    runtime->font = font;
+}
+
+Slot *title_font_fix(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (self != other || argc) unexpected_call();
+    // Native atlas glyphs are positioned directly without a runner baseline adjustment.
+    yyc_release(out);
+    *out = (Slot){0};
+    return out;
+}
+
+Slot *title_set_music(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (self != other || argc != 4 || id_number(argv[0]) != 23 || number(argv[1]) ||
+        number(argv[2]) || id_number(argv[3]) != 23) unexpected_call();
+    runtime->music = id_number(argv[0]);
+    yyc_release(out);
+    return out;
+}
+
+Slot *title_unload_audio(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    // No audio banks are resident in this standalone scene.
+    if (self != other || argc != 1 || argv[0]->kind != 5) unexpected_call();
+    yyc_release(out);
+    return out;
+}
+
+void title_set_transition(const Slot *id, int key, int index, Slot *value) {
+    if (key == YYC_room_target && index == INT_MIN && id_number(id) == runtime->fade.instance.instanceId) {
+        runtime->fade_target = id_number(value);
+        return;
+    }
+    if (id_number(id) != runtime->fade.instance.instanceId || index != INT_MIN ||
+        (key != YYC_delay && key != YYC_fps)) unexpected_call();
+    yyc_assign(lookup(&runtime->fade, key), value);
+}
+
+int startup_title_play(DataWin *game, Room *room, int input, TitleFrame frame) {
+    StartupRuntime state = {.game = game, .room = room, .next_room = -1};
+    Instance placed[10], command;
+    if (!room->payloadLoaded || room->creationCodeId != 2582 || room->gameObjectCount != 10 ||
+        !native_stage_room(placed, 10, game, room)) return -1;
+    bind_runtime(&state);
+    state.audio.instance.objectIndex = 94;
+    state.placed = placed;
+    state.placed_count = 10;
+    state.draw_command = &command;
+    *lookup(boot_global, YYC_view_width) = (Slot){.real = room->width};
+    *lookup(boot_global, YYC_sfx_volume) = (Slot){.real = 1};
+    const char *p = title_text;
+    for (int i = 0; i < 10; ++i) {
+        title_strings[i] = yyc_string_new(p);
+        p += strlen(p) + 1;
+    }
+    int result = -1, menu = -1;
+    NativeActor actor = {&state.controller.instance, &state.controller, title_bindings,
+                         sizeof(title_bindings) / sizeof(*title_bindings)};
+    for (unsigned i = 0; i < 10; ++i) {
+        BootInstance local = {.methods = state.controller.methods, .instance = placed[i]};
+        switch (room->gameObjects[i].creationCode) {
+            case 2583: title_circle(&local, &local); break;
+            case 2584: title_logo(&local, &local); break;
+            case 2585: title_tails(&local, &local); break;
+            case -1: break;
+            default: goto done;
+        }
+        placed[i] = local.instance;
+        if (local.instance.objectIndex == 1269) {
+            state.controller.instance = local.instance;
+            menu = i;
+            if (!native_create(&actor, 1)) goto done;
+        }
+    }
+    if (menu < 0) goto done;
+    title_room_create(&state.controller, &state.controller);
+    if (state.view_width != 400 || state.view_height != 224 || state.music != 23) goto done;
+    for (unsigned tick = 0; frame || tick < 240; ++tick) {
+        state.draw_count = 0;
+        if (!native_step(&actor, 1) || !native_draw(&actor, 1) || state.context_depth) goto done;
+        placed[menu] = state.controller.instance;
+        placed[menu].visible = state.draw_count == 1;
+        if (state.draw_count) placed[menu] = command;
+        if (state.fade.instance.active) {
+            if (state.sound_request != 122 || state.gain_ms != 1000 ||
+                number(lookup(&state.fade, YYC_fps)) != 2 ||
+                number(lookup(&state.fade, YYC_delay)) != 16) goto done;
+            result = state.fade_target;
+            break;
+        }
+        int keys = frame ? frame(room, placed, tick) : (tick == 150 ? input : 0);
+        if (keys < 0) { result = 0; break; }
+        state.action1_pressed = keys & 1;
+        state.start_pressed = keys & 2;
+    }
+done:
+    for (int i = 0; i < 10; ++i) yyc_release(title_strings + i);
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 11; ++j) yyc_release(&state.elements[i][j]);
+    runtime = NULL;
+    boot_global = NULL;
+    return yyc_live_strings() ? -1 : result;
+}
+
+extern const char menu_keys[], menu_controls[];
+Slot menu_strings[15];
+
+Slot *menu_translate(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (argc != 1) unexpected_call();
+    for (int i = 0; i < 9; ++i) {
+        if (strcmp(yyc_string_text(argv[0]), yyc_string_text(menu_strings + 6 + i))) continue;
+        yyc_release(out);
+        *out = yyc_string_new(runtime->translations[i]);
+        return out;
+    }
+    unexpected_call();
+    return NULL;
+}
+
+void menu_colour(int colour) { runtime->colour = colour; }
+void menu_align(int align) { runtime->align = align; }
+
+static MenuCommand *menu_command(float x, float y) {
+    if (runtime->draw_count >= 32) unexpected_call();
+    MenuCommand *cmd = &runtime->commands[runtime->draw_count++];
+    *cmd = (MenuCommand){.x=x, .y=y, .sprite=-1, .sx=1, .sy=1, .palette=runtime->palette, .font=runtime->font, .colour=runtime->colour, .align=runtime->align};
+    return cmd;
+}
+
+SOFT void menu_sprite(BootInstance *self, int sprite, int image, float x, float y) {
+    MenuCommand *cmd = menu_command(x,y);
+    cmd->sprite = sprite;
+    cmd->image = image;
+}
+
+SOFT void menu_sprite_ext(BootInstance *self, int sprite, int image, float x, float y,
+                          float sx, float sy, float angle, int colour, float alpha) {
+    if (angle || alpha != 1) unexpected_call();
+    MenuCommand *cmd = menu_command(x,y);
+    cmd->sprite = sprite;
+    cmd->image = image;
+    cmd->sx = sx;
+    cmd->sy = sy;
+    cmd->colour = colour;
+}
+
+Slot *menu_palette(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **args) {
+    if (argc != 3 || (id_number(args[0]) != 2488 && id_number(args[0]) != 2173)) unexpected_call();
+    runtime->palette = id_number(args[1]);
+    yyc_release(out);
+    return out;
+}
+
+Slot *menu_palette_reset(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **args) {
+    if (argc) unexpected_call();
+    runtime->palette = 0;
+    yyc_release(out);
+    return out;
+}
+
+Slot *menu_text(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (argc != 3) unexpected_call();
+    MenuCommand *cmd = menu_command(number(argv[0]), number(argv[1]));
+    snprintf(cmd->text, sizeof(cmd->text), "%s", yyc_string_text(argv[2]));
+    yyc_release(out);
+    return out;
+}
+
+Slot *menu_item(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (argc != 4) unexpected_call();
+    return menu_text(self,other,out,3,argv);
+}
+
+Slot *menu_min(Slot *out, int argc, Slot **argv) {
+    if (argc != 2) unexpected_call();
+    *out = (Slot){.real = fmin(number(argv[0]), number(argv[1]))};
+    return out;
+}
+
+Slot *menu_exit(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
+    if (argc) unexpected_call();
+    runtime->confirmed = 4;
+    yyc_release(out);
+    return out;
+}
+
+extern void main_room(BootInstance *, BootInstance *);
+extern void main_placement(BootInstance *, BootInstance *);
+extern void menu_user(BootInstance *, BootInstance *);
+void menu_event_user(BootInstance *self, BootInstance *other, int event) {
+    if (event) unexpected_call();
+    menu_user(self,other);
+}
+
+#define MENU_EVENT(name) extern void name(BootInstance *, BootInstance *); NATIVE_THUNK(name, BootInstance)
+MENU_EVENT(menu_create)
+MENU_EVENT(menu_alarm0)
+MENU_EVENT(menu_alarm1)
+MENU_EVENT(menu_alarm2)
+MENU_EVENT(menu_alarm3)
+MENU_EVENT(menu_step)
+MENU_EVENT(menu_draw)
+static const NativeBinding menu_bindings[] = {
+    NATIVE_BIND(0x1fe41f4, menu_create), NATIVE_BIND(0x1fe63a0, menu_alarm0),
+    NATIVE_BIND(0x1fe7578, menu_alarm1), NATIVE_BIND(0x1fe6228, menu_alarm2),
+    NATIVE_BIND(0x1fe6308, menu_alarm3), NATIVE_BIND(0x1fe77c0, menu_step),
+    NATIVE_BIND(0x1feaab0, menu_draw),
+};
+
+static int read_menu_strings(StartupRuntime *state) {
+    FILE *f = fopen("ux0:data/stt-yyc/assets/data/english.json","rb");
+    if (!f) return 0;
+    char line[512], key[64], text[64];
+    while (fgets(line,sizeof(line),f)) {
+        if (sscanf(line," \"%63[^\"]\" : \"%63[^\"]\"",key,text)!=2) continue;
+        for (int i=0;i<9;++i)
+            if (!strcmp(key,yyc_string_text(menu_strings+6+i))) strcpy(state->translations[i],text);
+    }
+    fclose(f);
+    for (int i=0;i<9;++i) if (!state->translations[i][0]) return 0;
+    return 1;
+}
+
+void menu_destroy(BootInstance *self, BootInstance *other, int argc, Slot **argv) {
+    if (self != other || argc || self != &runtime->controller) unexpected_call();
+    self->instance.destroyed = true;
+    self->instance.active = false;
+}
+
+static void clear_menu(StartupRuntime *state) {
+    for (int i=0;i<7;++i) for (int j=0;j<11;++j) yyc_release(&state->elements[i][j]);
+    for (int i=YYC_unlock_knuckles;i<=YYC_floor;++i) yyc_release(lookup(&state->controller,i));
+    state->option_count=0;
+}
+
+int startup_main_play(DataWin *game, Room *room, int input, MenuFrame frame) {
+    StartupRuntime state = {.game=game,.room=room,.colour=0xffffff};
+    Instance placed[18];
+    if (!room->payloadLoaded || room->creationCodeId!=2597 || room->gameObjectCount!=18 ||
+        !native_stage_room(placed,18,game,room) || room->gameObjects[17].creationCode!=2598) return -1;
+    bind_runtime(&state);
+    state.controller.instance=placed[17];
+    *lookup(boot_global,YYC_font_advance_s)=(Slot){.real=2170};
+    *lookup(boot_global,YYC_font_small)=(Slot){.real=2171};
+    *lookup(boot_global,YYC_font_plaza_s)=(Slot){.real=2172};
+    *lookup(boot_global,YYC_view_width)=(Slot){.real=room->width};
+    *lookup(boot_global,YYC_sfx_volume)=(Slot){.real=1};
+    const char *p=menu_controls;
+    for (int i=0;i<15;++i) {
+        if (i==6) p=menu_keys;
+        menu_strings[i]=yyc_string_new(p);
+        p+=strlen(p)+1;
+    }
+    int result=-1;
+    NativeActor actor={&state.controller.instance,&state.controller,menu_bindings,
+                       sizeof(menu_bindings)/sizeof(*menu_bindings)};
+    if (!read_menu_strings(&state) || !native_create(&actor,1)) goto done;
+    main_placement(&state.controller,&state.controller);
+    main_room(&state.controller,&state.controller);
+    unsigned changes=0;
+    for (unsigned tick=0;frame || tick<500;++tick) {
+        state.draw_count=0;
+        if (!native_step(&actor,1) || !native_draw(&actor,1) || state.context_depth) goto done;
+        if (state.confirmed==4) { result=4; break; }
+        if (state.fade.instance.active) {
+            if ((unsigned)state.fade_target>=game->room.count ||
+                !game->room.rooms[state.fade_target].present) goto done;
+            result=state.fade_target;
+            break;
+        }
+        if (frame && state.keys) {
+            char line[128];
+            snprintf(line,sizeof(line),"Mode select: input=%u options=%u selected=%d\n",
+                     state.keys,state.option_count,id_number(lookup(&state.controller,YYC_options_id)));
+            room_report(line);
+        }
+        if (state.controller.instance.destroyed) {
+            // Defer replacement until the old Step has returned, preserving NextMenu.
+            int next=id_number(lookup(&state.controller,YYC_next_menu));
+            if (next!=YYC_menu_main_game_init && next!=YYC_menu_main_menu_init) goto done;
+            clear_menu(&state);
+            state.controller.instance=placed[17];
+            state.controller.instance.instanceId=game->gen8.lastObj + 2 + changes++;
+            if (!native_create(&actor,1)) goto done;
+            *lookup(&state.controller,YYC_init_script)=(Slot){.real=next};
+            state.confirmed=0;
+        }
+        int keys=frame ? frame(room,placed,state.commands,state.draw_count,tick) :
+            tick==120 ? 8 : tick==140 ? (input==1 || input>=5 ? 4 : input>2 ? 8 : 0) :
+            tick==150 && input==4 ? 8 : tick==160 ? 1 :
+            tick==320 && input==6 ? 8 : tick==350 ? (input==1 ? 16 : 1) : 0;
+        if (!frame && input==1 && (tick==121 || tick==141 || tick==340 || tick==490)) {
+            int index=id_number(lookup(&state.controller,YYC_options_id));
+            if ((tick==121 && index!=1) || (tick==141 && index!=0) ||
+                (tick==340 && state.option_count!=3) || (tick==490 && state.option_count!=4)) goto done;
+            if (tick==490) { result=1; break; }
+        }
+        if (keys<0) {result=0;break;}
+        state.keys=keys;
+        state.action1_pressed=keys&1;
+        state.start_pressed=keys&2;
+    }
+done:
+    for (int i=0;i<15;++i) yyc_release(menu_strings+i);
+    clear_menu(&state);
+    runtime=NULL;
+    boot_global=NULL;
+    return yyc_live_strings() ? -1 : result;
 }

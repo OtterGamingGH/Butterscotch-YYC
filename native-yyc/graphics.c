@@ -7,6 +7,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <stdio.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <string.h>
 enum { PAGES=28, BLOCK=512*1024 };
 typedef struct { uint32_t width,height,format,offset,size; } Page;
@@ -121,6 +122,8 @@ void submit_sprite(int id,int frame,float x,float y,float sx,float sy,
     draws++;
 }
 void begin_frame(void) {
+    // vita2d reuses its temporary vertex pool at the next start.
+    vita2d_wait_rendering_done();
     vita2d_start_drawing();
     vita2d_clear_screen();
 }
@@ -276,6 +279,7 @@ static int render_title_prompt(const Room *room, const Instance *prompt) {
     return !failed && draws-before==3 && check_display("ux0:data/stt-yyc-title-prompt.rgba");
 }
 
+static int run_original_menu(int sample);
 int test_graphics(DataWin *dw, int boot_index, int title_index, const Instance *prompt) {
     if (!open_renderer(dw)) return 0;
     int ok=1;
@@ -335,6 +339,11 @@ int test_graphics(DataWin *dw, int boot_index, int title_index, const Instance *
         unload_scene();
         if (ok) room_report("PASS: Robotnik Winter authored scenery and display readback\n");
     }
+    if (ok) {
+        ok=run_original_menu(1)==0;
+        room_report(ok ? "PASS: rendered title, mode select and main game frames\n" :
+                         "FAIL: GXM menu frames\n");
+    }
     vita2d_fini();
     fclose(file);
     return ok && !failed;
@@ -385,6 +394,219 @@ static int draw_menu_text(const Font *font,const char *label,int x,int y,int sca
         x+=g->shift*scale;
     }
     return 1;
+}
+
+// The title and menu share the game's 400 by 224 camera.
+// Preserve press edges across texture loads and slow display swaps.
+static SceUID input_thread=-1;
+static atomic_uint input_write,input_read,input_stop;
+static unsigned input_queue[32],last_buttons;
+static unsigned read_edges(void) {
+    SceCtrlData pad={0};
+    if (sceCtrlPeekBufferPositive(0,&pad,1)<=0) return 0;
+    unsigned edge=pad.buttons & ~last_buttons;
+    last_buttons=pad.buttons;
+    return edge;
+}
+
+static int read_controller(SceSize size,void *arg) {
+    while (!atomic_load(&input_stop)) {
+        unsigned edge=read_edges();
+        unsigned pos=atomic_load(&input_write);
+        if (edge && pos-atomic_load(&input_read)<32) {
+            input_queue[pos%32]=edge;
+            atomic_store(&input_write,pos+1);
+        }
+        sceKernelDelayThread(8000);
+    }
+    return 0;
+}
+
+static void start_controller(void) {
+    last_buttons=0;
+    atomic_store(&input_stop,0);
+    atomic_store(&input_write,0);
+    atomic_store(&input_read,0);
+    input_thread=sceKernelCreateThread("Menu controls",read_controller,0x10000100,16384,0,0,NULL);
+    if (input_thread>=0 && sceKernelStartThread(input_thread,0,NULL)<0) {
+        sceKernelDeleteThread(input_thread);
+        input_thread=-1;
+    }
+}
+
+static void stop_controller(void) {
+    if (input_thread<0) return;
+    atomic_store(&input_stop,1);
+    sceKernelWaitThreadEnd(input_thread,NULL,NULL);
+    sceKernelDeleteThread(input_thread);
+    input_thread=-1;
+}
+static int sampling;
+static int capture_menu;
+static int poll_menu(void) {
+    unsigned edge=0,pos=atomic_load(&input_read);
+    if (input_thread<0) edge=read_edges();
+    else if (pos!=atomic_load(&input_write)) {
+        edge=input_queue[pos%32];
+        atomic_store(&input_read,pos+1);
+    }
+    if (edge&SCE_CTRL_SELECT) return -1;
+    return !!(edge&SCE_CTRL_CROSS) | (!!(edge&SCE_CTRL_START)<<1) |
+        (!!(edge&SCE_CTRL_UP)<<2) | (!!(edge&SCE_CTRL_DOWN)<<3) | (!!(edge&SCE_CTRL_CIRCLE)<<4);
+}
+
+static void room_sprites(const Room *room,const Instance *placed,unsigned tick) {
+    for (unsigned i=room->layerCount;i>0;--i) {
+        const RoomLayer *l=room->layers+i-1;
+        if (!l->visible) continue;
+        const RoomLayerBackgroundData *bg=l->backgroundData;
+        if (bg && bg->visible && (unsigned)bg->spriteIndex<game->sprt.count) {
+            const Sprite *s=game->sprt.sprites+bg->spriteIndex;
+            if (!s->width || !s->height) continue;
+            float dx=l->xOffset+l->hSpeed*tick,dy=l->yOffset+l->vSpeed*tick;
+            float sx=bg->stretch || (bg->hTiled && s->width==1) ? 400.f/s->width : 1;
+            float sy=bg->stretch ? 224.f/s->height : 1;
+            float w=s->width*sx,h=s->height*sy;
+            if (bg->hTiled) dx-=ceilf(dx/w)*w;
+            if (bg->vTiled) dy-=ceilf(dy/h)*h;
+            for (float y=dy;y<224;y+=h) {
+                for (float x=dx;x<400;x+=w) {
+                    submit_sprite(bg->spriteIndex,(int)bg->firstFrame,80+2*x,48+2*y,
+                                  2*sx,2*sy,0,bg->color,(bg->color>>24)/255.f);
+                    if (!bg->hTiled) break;
+                }
+                if (!bg->vTiled) break;
+            }
+        }
+        if (l->assetsData) for (unsigned n=0;n<l->assetsData->spriteCount;++n) {
+            const SpriteInstance *a=l->assetsData->sprites+n;
+            if (a->spriteIndex<0) continue;
+            submit_sprite(a->spriteIndex,(int)a->frameIndex,80+2*(l->xOffset+a->x),
+                          48+2*(l->yOffset+a->y),2*a->scaleX,2*a->scaleY,
+                          a->rotation,a->color,(a->color>>24)/255.f);
+        }
+        for (unsigned j=0;j<room->gameObjectCount;++j) {
+            const Instance *a=placed+j;
+            if (!a->visible || a->spriteIndex<0 || !layer_has_instance(l,a->instanceId) ||
+                a->objectIndex==1278) continue;
+            submit_sprite(a->spriteIndex,(int)a->imageIndex,80+2*a->x,48+2*a->y,
+                          2*a->imageXscale,2*a->imageYscale,a->imageAngle,a->imageBlend,a->imageAlpha);
+        }
+    }
+}
+
+static void finish_room(void) {
+    vita2d_draw_rectangle(0,0,960,48,clear_color);
+    vita2d_draw_rectangle(0,496,960,48,clear_color);
+    vita2d_draw_rectangle(0,48,80,448,clear_color);
+    vita2d_draw_rectangle(880,48,80,448,clear_color);
+    end_frame();
+}
+
+static int title_frame(const Room *room,const Instance *actors,unsigned tick) {
+    if (tick==145) room_report("Title: Press Start input window\n");
+    if (sampling && tick!=145) return tick==150 ? 1 : 0;
+    // Only the menu actor changes during this title slice. Continue ticking
+    // input and alarms while reusing the displayed frame between changes.
+    static int visible;
+    int prompt=0;
+    for (unsigned i=0;i<room->gameObjectCount;++i)
+        if (actors[i].objectIndex==1269) prompt=actors[i].visible;
+    static int refresh;
+    if (!tick || visible!=prompt) refresh=3;
+    if (sampling || refresh>0) {
+        --refresh;
+        begin_frame();
+        room_sprites(room,actors,tick);
+        finish_room();
+        visible=prompt;
+    }
+    if (!sampling) sceDisplayWaitVblankStart();
+    if (capture_menu && tick==145 && !check_display("ux0:data/stt-yyc-title-live.rgba") && sampling)
+        failed=1;
+    if (failed) return -1;
+    if (sampling) return 0;
+    int keys=poll_menu();
+    return keys&16 ? -1 : keys;
+}
+
+static int options_frame(const Room *room,const Instance *actors,const MenuCommand *cmd,
+                         unsigned count,unsigned tick) {
+    // A slow frame must not stretch menu alarms. Advance missed ticks
+    // without queuing stale frames, bounded to one second of simulation.
+    static unsigned start;
+    if (!tick) start=sceDisplayGetVcount();
+    if (tick==110) room_report("Mode select: ready\n");
+    if (!sampling) {
+        unsigned now=sceDisplayGetVcount();
+        if (now-start > tick+60) start=now-tick-60;
+        if (now-start > tick+1 && tick!=110) return poll_menu();
+        if (now-start <= tick) sceDisplayWaitVblankStart();
+    }
+    if (sampling && tick!=110 && tick!=135 && tick!=330) {
+        if (tick==120) return 8;
+        if (tick==140) return 4;
+        if (tick==160) return 1;
+        return tick>340 ? -1 : 0;
+    }
+    begin_frame();
+    room_sprites(room,actors,tick);
+    for (unsigned i=0;i<count;++i) {
+        const MenuCommand *c=cmd+i;
+        float x=80+2*c->x,y=48+2*c->y;
+        if (c->sprite>=0) {
+            submit_sprite(c->sprite,c->image,x,y,2*c->sx,2*c->sy,0,0xffffff,1);
+        } else {
+            // The original sprite-font maps begin A at frame 23 (Advance)
+            // and a at 31 (Triple Plaza). English menu labels only use letters.
+            int step=c->font==2172 ? 17 : 14;
+            x-=c->align*step*strlen(c->text);
+            for (const char *p=c->text;*p;++p,x+=step*2) {
+                if (*p==' ') continue;
+                int glyph=c->font==2172 ? *p-'a'+31 : *p-'A'+23;
+                if (glyph<0 || (unsigned)c->font>=game->sprt.count ||
+                    (unsigned)glyph>=game->sprt.sprites[c->font].textureCount) {failed=1;break;}
+                submit_sprite(c->font,glyph,x,y,2,2,0,0xffffff,1);
+            }
+        }
+    }
+    finish_room();
+    if (capture_menu && (tick==110 || tick==135 || tick==330))
+        if (!check_display(tick==110 ? "ux0:data/stt-yyc-mode.rgba" :
+                      tick==135 ? "ux0:data/stt-yyc-selection.rgba" : "ux0:data/stt-yyc-game.rgba") && sampling) failed=1;
+    return failed ? -1 : sampling ? 0 : poll_menu();
+}
+
+static int run_original_menu(int sample) {
+    int id=find_room("rmTitleScreen");
+    if (id<0) return -1;
+    FILE *capture=fopen("ux0:data/stt-yyc-capture.flag","rb");
+    capture_menu=capture!=NULL;
+    if (capture) fclose(capture);
+    sampling=sample;
+    for (;;) {
+        Room *room=game->room.rooms+id;
+        DataWin_loadRoomPayload(game,id);
+        int target=startup_title_play(game,room,0,title_frame);
+        DataWin_freeRoomPayload(room);
+        unload_scene();
+        if (target<=0 || failed) return -1;
+        if ((unsigned)target>=game->room.count) return -1;
+        room=game->room.rooms+target;
+        if (strcmp(room->name,"rmMainMenu")) return -1;
+        room_report("Title End Step requested rmMainMenu\n");
+        DataWin_loadRoomPayload(game,target);
+        int result=startup_main_play(game,room,0,options_frame);
+        DataWin_freeRoomPayload(room);
+        unload_scene();
+        if (failed || result<0) return -1;
+        if (sample || result==4) return 0;
+        if (result==0) return -1;
+        char line[128];
+        snprintf(line,sizeof(line),"Unbound room destination %d. Returning to preview.\n",result);
+        room_report(line);
+        return -1;
+    }
 }
 
 static int draw_title(const Font *font,int logo,MenuItem selected,int error) {
@@ -469,6 +691,18 @@ int run_title_menu(void) {
     DataWin *dw=DataWin_parse(path,options);
     if (!dw) return -1;
     if (!open_renderer(dw)) { DataWin_free(dw); return -1; }
+
+    start_controller();
+    menu_audio_start(dw);
+    int menu_result=run_original_menu(0);
+    menu_audio_stop();
+    stop_controller();
+    if (menu_result==0) {
+        close_renderer();
+        DataWin_free(dw);
+        return 0;
+    }
+    failed=0;
     int result=-1, logo=find_sprite("sprMainTitle");
     const Font *font=menu_font();
     MenuItem selected=BOOT_SCENE;

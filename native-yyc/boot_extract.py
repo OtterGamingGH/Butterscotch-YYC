@@ -326,3 +326,313 @@ def emit_boot(image, event):
                           0x156a280, 0x156a2e0],
                ['presents2_name', 'boot_global_cell', 'trace_cell', 'guard_cell', 'owner_cell',
                 'boot_room_type_cell', 'boot_state_cell']))
+
+    # Title scripts use non-contiguous literal pools interleaved with code.
+    print('.section .rodata')
+    label('title_increment', 0x77c05f, 3)
+    print('.global title_text')
+    label('title_text', 0x8d27f2, 0x28)
+    menu_args = (
+        0x2456c20, 0x24bb4f0, 0x24bb500, 0x24bb510, 0x24bb520, 0x24bb530,
+        0x244b2e0, 0x24518b0, 0x24518c0, 0x24518d0, 0x24bbfe0, 0x24bbff0,
+        0x24bc000, 0x24bc010, 0x24bc020, 0x24bc030, 0x236a660, 0x24519b0,
+        0x24519c0, 0x24517a0, 0x24517b0, 0x24517c0, 0x24517d0,
+    )
+    for i, addr in enumerate(menu_args):
+        print('.balign 8')
+        label(f'menu_arg_{i}', addr, 16)
+        print(f'menu_arg_{i}_cell: .word menu_arg_{i}')
+    # Original zero constants reside in the runner's BSS.
+    print('.balign 8\ntitle_zero: .zero 16\ntitle_zero_cell: .word title_zero')
+    title_calls = presentation_calls | step | {
+        0x22ce190: 'title_set_music', 0x22ce2d0: 'title_unload_audio',
+        0x22ce0d0: 'boot_subtract_int', 0x22ce240: 'title_multiply',
+        0x22ce250: 'scalar_plus', 0x22ce260: 'scalar_mul',
+        0x22ce0e0: 'boot_subtract_value', 0x22ce3d0: 'title_divide',
+        0x22ce080: 'as_real', 0x22ce100: 'title_index', 0x22cd57c: 'to_index',
+        0x22cdff0: 'title_push', 0x22ce000: 'title_pop',
+        0x22ec4f0: 'title_element', 0x22ec430: 'title_element',
+        0x22ed900: 'title_font', 0x22ecbe0: 'title_font_fix',
+        0x22ec730: 'title_zig', 0x22ce010: 'title_set_transition',
+        0x1fc413c: 'yyc_retain_copy', 0x1fc5a30: 'yyc_retain_copy',
+    }
+
+    title_calls.update({
+        0x22ce0c0: 'boot_get_object', 0x22ec3e0: 'boot_get_static',
+        0x22ce070: 'boot_not_equal_int', 0x22ed300: 'menu_translate',
+        0x13dec38: 'yyc_retain_copy', 0x1fe5be0: 'yyc_retain_copy',
+        0x1fe74d8: 'yyc_retain_copy', 0x1fea6e0: 'yyc_retain_copy',
+        0x11b1790: 'yyc_retain_copy', 0x1fec5b8: 'yyc_retain_copy',
+        0x22edd50: 'menu_sine', 0x22ce1b0: 'menu_event_user',
+        0x22ed950: 'menu_exit', 0x22ed520: 'menu_sprite',
+        0x22ed910: 'menu_align', 0x22dc240: 'menu_colour',
+        0x22ed580: 'menu_text', 0x22ee940: 'draw_option',
+        0x22ed940: 'menu_item', 0x22ed920: 'menu_sprite_ext',
+        0x22ec710: 'menu_palette', 0x22ec720: 'menu_palette_reset',
+        0x22ecc10: 'title_font_fix', 0x13dbe1c: 'yyc_retain_copy',
+        0x22ec640: 'menu_min', 0x22ce060: 'menu_destroy', 0x13e03f0: 'yyc_retain_copy',
+    })
+    print('.section .rodata\n.global menu_keys, menu_controls')
+    label('menu_keys', 0x8cb067, 119)
+    label('menu_controls', 0x8d2a51, 42)
+    label('title_room_create_name', 0x7c3864, image.index(0, 0x7c3864) - 0x7c3864 + 1)
+    label('title_circle_name', 0x776dfd, image.index(0, 0x776dfd) - 0x776dfd + 1)
+    label('title_tails_name', 0x7b543c, image.index(0, 0x7b543c) - 0x7b543c + 1)
+    label('title_create_name', 0x7c58fc, image.index(0, 0x7c58fc) - 0x7c58fc + 1)
+    label('title_step_name', 0x7a286a, image.index(0, 0x7a286a) - 0x7a286a + 1)
+    label('title_zig_name', 0x7ed68e, image.index(0, 0x7ed68e) - 0x7ed68e + 1)
+    label('main_room_name', 0x7fc836, image.index(0, 0x7fc836) - 0x7fc836 + 1)
+    label('main_placement_name', 0x7edebd, image.index(0, 0x7edebd) - 0x7edebd + 1)
+    label('main_init_name', 0x7d846c, image.index(0, 0x7d846c) - 0x7d846c + 1)
+    label('main_confirm_name', 0x7acd7b, image.index(0, 0x7acd7b) - 0x7acd7b + 1)
+    label('menu_create_name', 0x7b015b, image.index(0, 0x7b015b) - 0x7b015b + 1)
+    label('menu_alarm0_name', 0x79bfaf, image.index(0, 0x79bfaf) - 0x79bfaf + 1)
+    label('menu_alarm1_name', 0x7b017d, image.index(0, 0x7b017d) - 0x7b017d + 1)
+    label('menu_alarm2_name', 0x7e8e55, image.index(0, 0x7e8e55) - 0x7e8e55 + 1)
+    label('menu_alarm3_name', 0x82a069, image.index(0, 0x82a069) - 0x82a069 + 1)
+    label('menu_user_name', 0x7f7646, image.index(0, 0x7f7646) - 0x7f7646 + 1)
+    label('menu_step_name', 0x81ab5d, image.index(0, 0x81ab5d) - 0x81ab5d + 1)
+    label('menu_sine_name', 0x7f4bcd, image.index(0, 0x7f4bcd) - 0x7f4bcd + 1)
+    label('menu_draw_name', 0x8460b1, image.index(0, 0x8460b1) - 0x8460b1 + 1)
+
+    label('game_init_name', 0x7bae11, 33)
+    label('game_confirm_name', 0x8024f6, 36)
+    label('game_return_name', 0x78a9b3, 35)
+    label('draw_option_name', 0x7f4e7c, 30)
+    cells = {
+        0x7f4e7c: 'draw_option_name', 0x23561ec: 'boot_draw_option_cell',
+        0x2349dd8: 'boot_floor_cell',
+        0x23561f8: 'menu_arg_19_cell', 0x23561fc: 'menu_arg_20_cell',
+        0x2356200: 'menu_arg_21_cell', 0x2356208: 'menu_arg_22_cell',
+        0x7bae11: 'game_init_name', 0x8024f6: 'game_confirm_name', 0x78a9b3: 'game_return_name',
+        0x2356268: 'boot_menu_main_game_init_cell',
+        0x23503d8: 'boot_string_lower_cell',
+        0x235626c: 'boot_game_confirm_cell', 0x235628c: 'boot_game_confirm_cell',
+        0x2356274: 'boot_game_return_cell', 0x23562a0: 'boot_game_return_cell',
+        0x2356290: 'menu_arg_17_cell', 0x2356294: 'menu_arg_18_cell',
+        0x2738700: 'menu_strings + 176', 0x2738710: 'menu_strings + 192',
+        0x2738720: 'menu_strings + 208', 0x2738730: 'menu_strings + 224',
+        0x776dfd: 'title_circle_name',
+        0x77c05f: 'title_increment',
+        0x79bfaf: 'menu_alarm0_name',
+        0x7a286a: 'title_step_name',
+        0x7acd7b: 'main_confirm_name',
+        0x7b015b: 'menu_create_name',
+        0x7b017d: 'menu_alarm1_name',
+        0x7b543c: 'title_tails_name',
+        0x7c3864: 'title_room_create_name',
+        0x7c58fc: 'title_create_name',
+        0x7d846c: 'main_init_name',
+        0x7e8e55: 'menu_alarm2_name',
+        0x7ed68e: 'title_zig_name',
+        0x7edebd: 'main_placement_name',
+        0x7f4bcd: 'menu_sine_name',
+        0x7f7646: 'menu_user_name',
+        0x7fc836: 'main_room_name',
+        0x81ab5d: 'menu_step_name',
+        0x82a069: 'menu_alarm3_name',
+        0x8460b1: 'menu_draw_name',
+        0x234983c: 'boot_global_cell',
+        0x2349840: 'trace_cell',
+        0x2349844: 'guard_cell',
+        0x2349848: 'owner_cell',
+        0x2349860: 'boot_f_cell',
+        0x2349864: 'boot_x_cell',
+        0x2349868: 'boot_y_cell',
+        0x2349874: 'boot_room_target_cell',
+        0x234988c: 'epsilon_cell',
+        0x23498c8: 'boot_depth_cell',
+        0x23498d0: 'boot_instance_create_depth_cell',
+        0x23498e4: 'boot_visible_cell',
+        0x23498e8: 'boot_state_cell',
+        0x23498f8: 'boot_audio_sound_gain_cell',
+        0x2349908: 'boot_audio_group_load_cell',
+        0x2349928: 'boot_image_speed_cell',
+        0x2349938: 'boot_sfx_volume_cell',
+        0x234998c: 'boot_room_height_cell',
+        0x2349994: 'boot_view_camera_cell',
+        0x2349998: 'boot_camera_get_view_x_cell',
+        0x234999c: 'boot_camera_get_view_width_cell',
+        0x23499dc: 'menu_arg_16_cell',
+        0x2349a5c: 'boot_alarm_cell',
+        0x2349cf0: 'boot_phase_cell',
+        0x2349d08: 'boot_view_width_cell',
+        0x2349de0: 'boot_grav_cell',
+        0x234ad88: 'boot_undefined_cell',
+        0x234e5d4: 'boot_undefined_builtin_cell',
+        0x234e6e8: 'boot_array_length_cell',
+        0x234ed2c: 'boot_draw_get_font_cell',
+        0x234f234: 'boot_menu_x_cell',
+        0x234f23c: 'boot_options_id_cell',
+        0x234f258: 'boot_free_play_cell',
+        0x234f308: 'boot_language_cell',
+        0x234f424: 'boot_os_cell',
+        0x235056c: 'boot_font_advance_s_cell',
+        0x2350570: 'boot_font_small_cell',
+        0x2350574: 'boot_font_plaza_s_cell',
+        0x2350590: 'boot_language_option_cell',
+        0x2350594: 'boot_language_flag_cell',
+        0x2350728: 'boot_lerp_cell',
+        0x2351194: 'boot_script_execute_cell',
+        0x235135c: 'boot_dsin_cell',
+        0x23519fc: 'boot_sprite_get_height_cell',
+        0x2351e44: 'boot_score_cell',
+        0x2351eac: 'boot_room_type_cell',
+        0x2352a78: 'boot_options_cell',
+        0x2352acc: 'boot_ban_string_cell',
+        0x2352ad0: 'boot_options_available_cell',
+        0x2352ad4: 'boot_dbox_width_cell',
+        0x2352ad8: 'boot_dbox_tile_cell',
+        0x2352adc: 'boot_dbox_w_cell',
+        0x2352ae0: 'boot_dbox_h_cell',
+        0x2352ae4: 'boot_confirm_script_cell',
+        0x2352aec: 'boot_next_menu_cell',
+        0x2352af0: 'boot_menu_main_game_init_cell',
+        0x2352af4: 'boot_return_script_cell',
+        0x2353810: 'boot_ystart_cell',
+        0x2353c1c: 'boot_letters_cell',
+        0x23540b0: 'boot_sin_oscillate_cell',
+        0x2354118: 'boot_zig_to_room_cell',
+        0x235411c: 'menu_arg_6_cell',
+        0x235573c: 'boot_fps_cell',
+        0x23561ac: 'boot_string_width_cell',
+        0x23561f0: 'boot_move_x_cell',
+        0x23561f4: 'boot_pal_timer_cell',
+        0x2356204: 'boot_sine_y_cell',
+        0x2356230: 'boot_menu_main_menu_init_cell',
+        0x2356234: 'boot_menu_main_menu_confirm_cell',
+        0x2356240: 'boot_menu_main_menu_confirm_cell',
+        0x2356244: 'menu_arg_7_cell',
+        0x2356248: 'menu_arg_8_cell',
+        0x235624c: 'menu_arg_9_cell',
+        0x2356270: 'boot_menu_main_menu_init_cell',
+        0x23562a4: 'boot_menu_count_up_cell',
+        0x23562b4: 'boot_display_description_cell',
+        0x23562b8: 'boot_description_cell',
+        0x23562bc: 'boot_menu_spacing_cell',
+        0x2358568: 'boot_init_script_cell',
+        0x2358570: 'boot_menu_delay_cell',
+        0x23585cc: 'menu_arg_0_cell',
+        0x23585d0: 'title_zero_cell',
+        0x2358730: 'boot_yy_cell',
+        0x235893c: 'boot_delay_cell',
+        0x2359798: 'boot_flash_timer_cell',
+        0x2359ba8: 'boot_sine_timer_cell',
+        0x2359c5c: 'boot_pause_option_cell',
+        0x2359c60: 'boot_pause_option_max_cell',
+        0x235ad54: 'boot_sine_speed_cell',
+        0x235dc24: 'boot_started_cell',
+        0x235dc28: 'boot_usable_cell',
+        0x235dc34: 'boot_menu_y_cell',
+        0x235dc38: 'boot_title_delay_cell',
+        0x235dc50: 'boot_dbox_lerp_speed_cell',
+        0x235dc54: 'boot_dbox_text_sep_cell',
+        0x235dc58: 'boot_dbox_sprite_cell',
+        0x235dc5c: 'boot_dbox_x_cell',
+        0x235dc60: 'boot_dbox_y_cell',
+        0x235dc64: 'boot_selected_pal_timer_cell',
+        0x235dc68: 'boot_pal_speed_cell',
+        0x235dc6c: 'boot_sine_x_cell',
+        0x235dc70: 'boot_cursor_xgoal_cell',
+        0x235dc74: 'boot_cursor_xstart_cell',
+        0x235dc78: 'boot_cursor_x_cell',
+        0x235dc7c: 'boot_cursor_y_cell',
+        0x235dc80: 'boot_cursor_xdist_cell',
+        0x235dc84: 'boot_cursor_ydist_cell',
+        0x235dc88: 'boot_cursor_sprite_cell',
+        0x235dc8c: 'boot_confirm_alarm_cell',
+        0x235dc90: 'boot_menu_lerp_speed_cell',
+        0x235dc94: 'boot_time_buffer_cell',
+        0x235dc98: 'boot_ban_sprite_cell',
+        0x235dc9c: 'boot_ban_x_cell',
+        0x235dca0: 'boot_ban_y_cell',
+        0x235dca4: 'boot_ban_goal_y_cell',
+        0x235dca8: 'boot_ban_max_lerp_cell',
+        0x235dcac: 'boot_ban_lerp_speed_cell',
+        0x235dcb0: 'boot_move_banner_cell',
+        0x235f0b0: 'boot_characters_cell',
+        0x235f0b4: 'boot_disabled_cell',
+        0x235f0b8: 'boot_count_up_cell',
+        0x235f0bc: 'boot_y_spd_cell',
+        0x235f0c0: 'boot_y_timer_cell',
+        0x235f0c4: 'menu_arg_1_cell',
+        0x235f0c8: 'menu_arg_2_cell',
+        0x235f0cc: 'menu_arg_3_cell',
+        0x235f0d0: 'menu_arg_4_cell',
+        0x235f0d4: 'title_zero_cell',
+        0x235f0d8: 'menu_arg_5_cell',
+        0x235f214: 'title_zero_cell',
+        0x235f218: 'menu_arg_10_cell',
+        0x235f21c: 'menu_arg_11_cell',
+        0x235f220: 'menu_arg_12_cell',
+        0x235f224: 'menu_arg_13_cell',
+        0x235f228: 'menu_arg_14_cell',
+        0x235f22c: 'menu_arg_15_cell',
+        0x27386b0: 'menu_strings + 96',
+        0x27386c0: 'menu_strings + 112',
+        0x27386d0: 'menu_strings + 128',
+        0x27386e0: 'menu_strings + 144',
+        0x27386f0: 'menu_strings + 160',
+        0x2745aa8: 'title_strings + 0',
+        0x2745ab8: 'title_strings + 16',
+        0x2745ac8: 'title_strings + 32',
+        0x2745ad8: 'title_strings + 48',
+        0x2745ae8: 'title_strings + 64',
+        0x2745af8: 'title_strings + 80',
+        0x2745b08: 'title_strings + 96',
+        0x2745b18: 'title_strings + 112',
+        0x2745b28: 'title_strings + 128',
+        0x2745b38: 'title_strings + 144',
+        0x2746170: 'menu_strings + 0',
+        0x2746180: 'menu_strings + 16',
+        0x2746190: 'menu_strings + 32',
+        0x27461a0: 'menu_strings + 48',
+        0x27461b0: 'menu_strings + 64',
+        0x27461c0: 'menu_strings + 80',
+    }
+    # ARM PIC loads fetch an offset from the literal pool, then use PC
+    # plus that register to address a GOT cell or a local string.
+    def menu_event(name, start, size):
+        loads, references = {}, {}
+        for pc in range(start, start + size, 4):
+            word, = struct.unpack_from('<I', image, pc)
+            if word & 0x0fff0000 == 0x059f0000:
+                loads[(word >> 12) & 15] = pc + 8 + (word & 4095)
+            if word & 0x0fff0ff0 not in (0x079f0000, 0x008f0000):
+                continue
+            literal = loads.get(word & 15)
+            if literal is None or not start <= literal < start + size:
+                continue
+            delta, = struct.unpack_from('<I', image, literal)
+            address = (pc + 8 + delta) & 0xffffffff
+            if address not in cells:
+                raise ValueError(f'{name} has an unbound reference at {pc:#x} to {address:#x}')
+            references[literal] = (literal, cells[address], pc)
+        event(name, start, size, bind_calls(start, start + size, title_calls), references.values())
+
+    print('.text')
+    menu_event('title_room_create', 0x156a70c, 0x420)
+    menu_event('title_circle', 0x156abcc, 0x1e0)
+    menu_event('title_logo', 0x156ae4c, 0x18)
+    menu_event('title_tails', 0x156ae64, 0x1d8)
+    menu_event('title_create', 0x1fc2b90, 0x15ac)
+    menu_event('title_step', 0x1fc4608, 0x1428)
+    menu_event('title_zig', 0x11b4b24, 0x4ec)
+    menu_event('main_room', 0x156cca8, 0x368)
+    menu_event('main_placement', 0x156d0b0, 0x178)
+    menu_event('main_init', 0x13de088, 0xa68)
+    menu_event('main_confirm', 0x13dedec, 0x5d4)
+    menu_event('menu_create', 0x1fe41f4, 0x19ec)
+    menu_event('menu_alarm0', 0x1fe63a0, 0x1138)
+    menu_event('menu_alarm1', 0x1fe7578, 0x1a8)
+    menu_event('menu_alarm2', 0x1fe6228, 0xe0)
+    menu_event('menu_alarm3', 0x1fe6308, 0x98)
+    menu_event('menu_user', 0x1fea894, 0x17c)
+    menu_event('menu_step', 0x1fe77c0, 0x2f20)
+    menu_event('menu_sine', 0x11b116c, 0x4dc)
+    menu_event('menu_draw', 0x1feaab0, 0x1b08)
+
+    menu_event('game_init', 0x13df914, 2452)
+    menu_event('game_confirm', 0x13e08e4, 1104)
+    menu_event('game_return', 0x13e0f1c, 384)
+    menu_event('draw_option', 0x13da314, 6592)

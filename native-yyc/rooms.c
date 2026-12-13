@@ -56,7 +56,28 @@ static int test_title_route(DataWin *game, int room_index, int *title_room, Inst
     Room *title=game->room.rooms+room_index;
     DataWin_loadRoomPayload(game,room_index);
     int passed=startup_title_prompt(game,title,prompt);
+    if (passed) {
+        passed=startup_title_play(game,title,1,NULL)==18 && startup_title_play(game,title,2,NULL)==18;
+        room_report(passed ? "PASS: title Create and End Step requested rmMainMenu for Cross and Start\n" : "FAIL: title input\n");
+    }
     DataWin_freeRoomPayload(title);
+    if (passed && (game->room.count<=18 || !game->room.rooms[18].present ||
+        strcmp(game->room.rooms[18].name,"rmMainMenu"))) passed=0;
+    if (passed) {
+        DataWin_loadRoomPayload(game,18);
+        passed=startup_main_play(game,game->room.rooms+18,1,NULL)==1;
+        const int destinations[]={22,19,4,15,21};
+        const char *names[]={"Competition","Options","Exit Game","Story Mode","Free Play"};
+        for (int i=0;passed && i<5;++i) {
+            int target=startup_main_play(game,game->room.rooms+18,i+2,NULL);
+            char line[128];
+            snprintf(line,sizeof(line),"Mode select %s returned %d, expected %d\n",names[i],target,destinations[i]);
+            room_report(line);
+            passed=target==destinations[i];
+        }
+        DataWin_freeRoomPayload(game->room.rooms+18);
+        room_report(passed ? "PASS: native main menu confirm\n" : "FAIL: native main menu\n");
+    }
     if (passed) *title_room=room_index;
     room_report(passed ? "PASS: original title menu Alarm 0 reveals the prompt and Draw submits it\n" :
                          "FAIL: original title menu visibility alarm or draw command\n");
