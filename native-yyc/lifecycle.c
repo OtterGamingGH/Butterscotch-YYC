@@ -1,4 +1,4 @@
-#include "lifecycle.h"
+#include "linked.h"
 #include <stdio.h>
 
 enum {
@@ -19,6 +19,8 @@ static bool dispatch(const NativeActor *actor, int event, int subtype) {
             return true;
         }
     }
+    if (actor->linked && actor->linked->inst==actor->instance &&
+        linked_dispatch(actor->linked,event,subtype)) return true;
     char message[128];
     snprintf(message, sizeof(message), "Unbound YYC event: object=%d event=%d subtype=%d address=0x%x\n",
              actor->instance->objectIndex, event, subtype, address);

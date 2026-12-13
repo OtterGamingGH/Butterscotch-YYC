@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > **STILL HASNT BEEN FINISHED**
 >
-> Experimental menu build. The title prompt, mode selection and Main Game submenu run original YYC handlers. Levels and game progress are still unavailable.
+> Experimental menu build. The title prompt, mode selection, Main Game and Competition menus run original YYC handlers. Levels and game progress are still unavailable.
 
 Butterscotch-YYC runs selected original compiled ARM32 events from Sonic Triple Trouble 16-Bit 1.2.8 using native Vita bindings. Butterscotch supplies asset parsing and instance storage, and vita2d submits graphics through sceGxm. The Vita executable runs the relinked events without loading the Android runner at runtime.
 
@@ -11,13 +11,13 @@ Butterscotch-YYC runs selected original compiled ARM32 events from Sonic Triple 
 
 Build and install `Butterscotch-YYC.vpk`. It appears as Sonic Triple Trouble 16-bit (title ID STYP00002). Generate the data ZIP from your local Android 1.2.8 ARMv7 APK using the [data patcher](#prepare-game-data). Extract it into `ux0:data/` so that `stt-yyc/assets/game.droid` is under that folder.
 
-Press Cross or Start at the title prompt. Move with Up and Down, press Cross to open Main Game, and use Circle or Back to return to mode selection. Exit Game closes the app. The menu reads its English labels from the installed game data.
+Press Cross or Start at the title prompt. Move with Up and Down, press Cross to open Main Game or Competition, and use Circle or Back to return to mode selection. Exit Game closes the app. The menu reads its English labels from the installed game data.
 
-**Where the build stops** — Story Mode, Free Play, Options and Competition issue their original room requests. Those destination screens are unfinished. Selecting one opens the Vita preview. Select also opens the preview directly. Boot scene and Robotnik Winter show scenery only. Press Circle inside a preview scene to return, or Circle at the preview menu to exit.
+**Where the build stops** — Story Mode, Free Play, Options and the four Competition modes issue their original room requests. Those destination screens are unfinished. Selecting one opens the Vita preview. Select also opens the preview directly. Boot scene and Robotnik Winter show scenery only. Press Circle inside a preview scene to return, or Circle at the preview menu to exit.
 
 **Run diagnostics** runs the full regression checks and exits. Read the results in `ux0:data/stt-yyc-object.txt`. For unattended testing, create an empty `ux0:data/stt-yyc-diagnostics.flag` to run the suite at launch. Remove it to restore the normal title menu.
 
-To capture frames, create an empty `ux0:data/stt-yyc-capture.flag`. The title and menu samples use `stt-yyc-title-live.rgba`, `stt-yyc-mode.rgba`, `stt-yyc-selection.rgba` and `stt-yyc-game.rgba`. The preview writes `stt-yyc-title.rgba`, `stt-yyc-boot-alarm.rgba` and `stt-yyc-zone.rgba` under `ux0:data/` when it displays each scene. The full diagnostics also capture the boot backgrounds in `stt-yyc-frame.rgba` and the title object in `stt-yyc-title-prompt.rgba`. Captures are 960 × 544 in RGBA order.
+To capture frames, create an empty `ux0:data/stt-yyc-capture.flag`. The title and menu samples use `stt-yyc-title-live.rgba`, `stt-yyc-mode.rgba`, `stt-yyc-selection.rgba`, `stt-yyc-game.rgba`, `stt-yyc-competition.rgba` and `stt-yyc-balloon.rgba`. The preview writes `stt-yyc-title.rgba`, `stt-yyc-boot-alarm.rgba` and `stt-yyc-zone.rgba` under `ux0:data/` when it displays each scene. The full diagnostics also capture the boot backgrounds in `stt-yyc-frame.rgba` and the title object in `stt-yyc-title-prompt.rgba`. Captures are 960 × 544 in RGBA order.
 
 ## Prepare game data
 
@@ -41,6 +41,10 @@ Install the soft-float VitaSDK with vita2d, libsndfile, libogg, libvorbis, FLAC,
 Find the VPK in native-yyc/build. The generator verifies the runner hash, maps game object events and relinks selected machine instructions with explicit native bindings. It runs only at build time. This repository includes the LiveArea and manual. The APK, Android libraries, external game data, and prebuilt VPK are separate from the source.
 
 ## Coverage
+
+The build writes `native-yyc/build/link-report.csv` with a row for each of the 6,169 object events. It identifies missing calls, data references and parent handlers in the shared scalar dispatcher. Separate adapters handle specific startup and menu events. The counts measure linkage and isolated test coverage. They do not measure gameplay completion.
+
+The Competition menu shows Campaign, Balloon, Battle, Race and Back. The original controller handles selection and room requests. The Vita renderer uses the game's palette columns for selected labels and menu bars, and the original nine-slice panel for descriptions. The six types of moving background shapes use their compiled Create events and inherited Step logic. English text spacing and the wrap layout still need comparison against the Android release.
 
 The diagnostic suite runs the original compiled `rmStart` room Create function and verifies its four room destinations with all eight combinations of the unlock flags. The default destination selects the real `rmBootUp` room payload. Its original boot controller Create, Step and alarm handlers run through 277 neutral-input ticks. Both alarm handlers fire in their original slot order and issue their sound cues to the audio boundary. The compositor uses the resulting layer state and cartridge instance from the game data.
 

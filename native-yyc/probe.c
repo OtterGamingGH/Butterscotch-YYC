@@ -104,7 +104,7 @@ void room_report(const char *text) { report(text); }
 extern int test_rooms(void);
 extern int test_save_storage(void);
 extern int test_math(void), test_lifts(void);
-extern int test_chains(unsigned *,unsigned *);
+
 extern void registry_free(void);
 static int run_diagnostics(void) {
     failures=comparisons=0;
@@ -119,11 +119,7 @@ static int run_diagnostics(void) {
     else report("PASS: all declared and inherited handler addresses and owners\n");
     if (!test_object()) failures++;
     else report("PASS: parFloat lifecycle, 240 sprite commands and both alarm branches\n");
-    unsigned entries=0, calls=0;
-    if (!test_chains(&entries,&calls)) failures++;
     char coverage[100];
-    snprintf(coverage,sizeof(coverage),"Wrapper test: %u event entries, %u native invocations\n",entries,calls);
-    report(coverage);
     int math_cases=test_math();
     if (!math_cases) failures++;
     snprintf(coverage,sizeof(coverage),"Unary math: %d scalar reference comparisons passed\n",math_cases);

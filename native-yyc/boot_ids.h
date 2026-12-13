@@ -34,7 +34,9 @@
     X(ban_max_lerp, 176) X(ban_lerp_speed, 177) X(move_banner, 178) X(font_advance_s, 179) \
     X(script_execute, 180) X(view_camera, 181) X(camera_get_view_x, 182) X(camera_get_view_width, 183) \
     X(move_x, 184) X(draw_get_font, 185) X(lerp, 186) X(sin_oscillate, 187) \
-    X(dsin, 188) X(font_plaza_s, 189) X(description, 190) X(string_lower, 191) X(game_confirm, 192) X(game_return, 193) X(draw_option, 194) X(floor, 195)
+    X(dsin, 188) X(font_plaza_s, 189) X(description, 190) X(string_lower, 191) X(game_confirm, 192) X(game_return, 193) X(draw_option, 194) X(floor, 195) \
+    X(comp_init, 196) X(comp_confirm, 197) X(comp_return, 198) X(pad_one, 199) \
+    X(pad_two, 200) X(classic, 201) X(game_type, 202)
 
 enum {
 #define BOOT_ENUM(name, code) YYC_##name = code,

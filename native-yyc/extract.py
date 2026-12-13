@@ -1,4 +1,4 @@
-"""Relink three audited ARM functions from the pinned Sonic 1.2.8 binary."""
+"""Relink supported ARM event bodies from the pinned Sonic 1.2.8 binary."""
 import hashlib
 from pathlib import Path
 import struct
@@ -75,7 +75,7 @@ for i, key in enumerate(['destroy','sprite','image','x','y','sx','sy','sin'], 30
     print(f'{key}_cell: .word id_{key}\nid_{key}: .word 0, {i}')
 from wrappers import generate
 print('.text')
-generate(image, 'events.csv', function)
+generate(image, 'events.csv', function, sys.argv[1])
 
 # Compare native scalar math with the actual runner bodies. Both sides use
 # Vita libm at the OS boundary, as in the game's loader.

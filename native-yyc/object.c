@@ -77,7 +77,7 @@ void read_property(Actor *a,int id,int index,Slot *out,int one,int two) {
     }
     *out=(Slot){.real=value};
 }
-SOFT int to_index(double value) { return (int)value; }
+SOFT int64_t to_index(double value) { return (int64_t)value; }
 Slot *legacy_call(Actor *a, void *other, Slot *out, int argc,int id,Slot **args) {
     if (other!=a || argc!=1 || id!=SIN) unexpected_call();
     *out=(Slot){.real=sonic_unary(OP_SINE,as_real(args[0]),bridge_epsilon)};

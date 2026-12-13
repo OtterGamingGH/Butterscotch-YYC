@@ -131,8 +131,96 @@ void end_frame(void) {
     vita2d_end_drawing();
     vita2d_swap_buffers();
 }
+// The original menu shader replaces palette column zero with a selected
+// column. Cache the tiny affected regions without changing shared atlases.
+static vita2d_texture *variants;
+static unsigned char populated[2][128];
+
+static unsigned menu_pixel(const TexturePageItem *t,unsigned x,unsigned y) {
+    unsigned id=t->texturePageId;
+    const Page *p=pages+id;
+    const unsigned char *base=atlas[id].base;
+    unsigned n=(t->sourceY+y)*p->width+t->sourceX+x;
+    if (p->format==3)
+        return ((const unsigned *)(base+p->width*p->height))[base[n]];
+    if (p->format==2) {
+        unsigned v=((const uint16_t *)base)[n];
+        return ((v>>12) | ((v>>8&15)<<8) | ((v>>4&15)<<16) | ((v&15)<<24))*17u;
+    }
+    failed=1;
+    return 0;
+}
+
+static void menu_blit(int id,int frame,float x,float y,float sx,float sy,int palette) {
+    if (!palette || (id!=2485 && id!=2170)) {
+        submit_sprite(id,frame,x,y,sx,sy,0,0xffffff,1);
+        return;
+    }
+    int slot=id==2485 ? 126+frame : frame;
+    const TexturePageItem *src=get_frame(id,frame);
+    const TexturePageItem *map=get_frame(id==2485 ? 2488 : 2173,0);
+    if (!src || !map || (unsigned)slot>=128 || palette<1 || palette>2 ||
+        palette>=map->sourceWidth || src->sourceWidth>16 || src->sourceHeight>24) {
+        failed=1;
+        return;
+    }
+    if (!variants) {
+        variants=vita2d_create_empty_texture(512,256);
+        if (!variants) {failed=1;return;}
+        vita2d_texture_set_filters(variants,SCE_GXM_TEXTURE_FILTER_POINT,SCE_GXM_TEXTURE_FILTER_POINT);
+    }
+    int u=(slot%32)*16,v=((slot/32)+(palette-1)*4)*24;
+    if (!populated[palette-1][slot]) {
+        unsigned *pixels=vita2d_texture_get_datap(variants);
+        unsigned stride=vita2d_texture_get_stride(variants)/4;
+        for (unsigned j=0;j<src->sourceHeight;++j) for (unsigned i=0;i<src->sourceWidth;++i) {
+            unsigned pixel=menu_pixel(src,i,j);
+            for (unsigned k=0;k<map->sourceHeight;++k)
+                if (pixel==menu_pixel(map,0,k)) {pixel=menu_pixel(map,palette,k);break;}
+            pixels[(v+j)*stride+u+i]=pixel;
+        }
+        populated[palette-1][slot]=1;
+    }
+    const Sprite *s=game->sprt.sprites+id;
+    vita2d_draw_texture_part_scale(variants,x+((float)src->targetX-s->originX)*sx,
+        y+((float)src->targetY-s->originY)*sy,u,v,src->sourceWidth,src->sourceHeight,
+        sx*src->targetWidth/src->sourceWidth,sy*src->targetHeight/src->sourceHeight);
+    ++draws;
+}
+
+static void description_panel(const MenuCommand *c,float x,float y) {
+    if (c->sx<16 || c->sy<16) return;
+    float dx[]={0,8,c->sx-8,c->sx},dy[]={0,8,c->sy-8,c->sy};
+    for (int j=0;j<3;++j) for (int i=0;i<3;++i)
+        submit_sprite(c->sprite,j*3+i,x+2*dx[i],y+2*dy[j],
+                      (dx[i+1]-dx[i])/4,(dy[j+1]-dy[j])/4,0,0xffffff,1);
+}
+
+static void menu_label(const MenuCommand *c,float x,float y) {
+    int step=c->font==2172 ? 17 : c->font==2171 ? 10 : 14;
+    x-=c->align*step*strlen(c->text);
+    float start=x;
+    for (const char *p=c->text;*p;++p) {
+        if (*p==' ') {
+            if (c->wrap && x-start+2*step*(1+strcspn(p+1," "))>2*c->wrap) {
+                x=start;
+                y+=2*c->line_height;
+            } else x+=2*step;
+            continue;
+        }
+        int glyph=c->font==2172 ? *p-'a'+31 : *p=='!' ? 2 : *p=='.' ? 4 : *p-'A'+23;
+        if (glyph<0 || (unsigned)c->font>=game->sprt.count ||
+            (unsigned)glyph>=game->sprt.sprites[c->font].textureCount) {failed=1;return;}
+        menu_blit(c->font,glyph,x,y,2,2,c->palette);
+        x+=step*2;
+    }
+}
+
 static void unload_scene(void) {
     vita2d_wait_rendering_done();
+    if (variants) vita2d_free_texture(variants);
+    variants=NULL;
+    memset(populated,0,sizeof(populated));
     for (unsigned i=0;i<PAGES;i++) release_page(atlas+i);
 }
 void scene_rect(unsigned color) {
@@ -489,7 +577,8 @@ static void room_sprites(const Room *room,const Instance *placed,unsigned tick) 
             const Instance *a=placed+j;
             if (!a->visible || a->spriteIndex<0 || !layer_has_instance(l,a->instanceId) ||
                 a->objectIndex==1278) continue;
-            submit_sprite(a->spriteIndex,(int)a->imageIndex,80+2*a->x,48+2*a->y,
+            float px=a->x,py=a->y;
+            submit_sprite(a->spriteIndex,(int)a->imageIndex,80+2*floorf(px),48+2*floorf(py),
                           2*a->imageXscale,2*a->imageYscale,a->imageAngle,a->imageBlend,a->imageAlpha);
         }
     }
@@ -543,7 +632,10 @@ static int options_frame(const Room *room,const Instance *actors,const MenuComma
         if (now-start > tick+1 && tick!=110) return poll_menu();
         if (now-start <= tick) sceDisplayWaitVblankStart();
     }
-    if (sampling && tick!=110 && tick!=135 && tick!=330) {
+    int competition=room->creationCodeId==2605;
+    if (sampling && competition && tick!=110 && tick!=155)
+        return tick==120 ? 8 : tick>160 ? -1 : 0;
+    if (sampling && !competition && tick!=110 && tick!=135 && tick!=330) {
         if (tick==120) return 8;
         if (tick==140) return 4;
         if (tick==160) return 1;
@@ -554,24 +646,16 @@ static int options_frame(const Room *room,const Instance *actors,const MenuComma
     for (unsigned i=0;i<count;++i) {
         const MenuCommand *c=cmd+i;
         float x=80+2*c->x,y=48+2*c->y;
-        if (c->sprite>=0) {
-            submit_sprite(c->sprite,c->image,x,y,2*c->sx,2*c->sy,0,0xffffff,1);
-        } else {
-            // The original sprite-font maps begin A at frame 23 (Advance)
-            // and a at 31 (Triple Plaza). English menu labels only use letters.
-            int step=c->font==2172 ? 17 : 14;
-            x-=c->align*step*strlen(c->text);
-            for (const char *p=c->text;*p;++p,x+=step*2) {
-                if (*p==' ') continue;
-                int glyph=c->font==2172 ? *p-'a'+31 : *p-'A'+23;
-                if (glyph<0 || (unsigned)c->font>=game->sprt.count ||
-                    (unsigned)glyph>=game->sprt.sprites[c->font].textureCount) {failed=1;break;}
-                submit_sprite(c->font,glyph,x,y,2,2,0,0xffffff,1);
-            }
-        }
+        if (c->sprite==2274) description_panel(c,x,y);
+        else if (c->sprite>=0)
+            menu_blit(c->sprite,c->image,x,y,2*c->sx,2*c->sy,c->palette);
+        else menu_label(c,x,y);
     }
     finish_room();
-    if (capture_menu && (tick==110 || tick==135 || tick==330))
+    if (capture_menu && competition && (tick==110 || tick==155)) {
+        if (!check_display(tick==110 ? "ux0:data/stt-yyc-competition.rgba" :
+                "ux0:data/stt-yyc-balloon.rgba") && sampling) failed=1;
+    } else if (capture_menu && (tick==110 || tick==135 || tick==330))
         if (!check_display(tick==110 ? "ux0:data/stt-yyc-mode.rgba" :
                       tick==135 ? "ux0:data/stt-yyc-selection.rgba" : "ux0:data/stt-yyc-game.rgba") && sampling) failed=1;
     return failed ? -1 : sampling ? 0 : poll_menu();
@@ -592,15 +676,27 @@ static int run_original_menu(int sample) {
         unload_scene();
         if (target<=0 || failed) return -1;
         if ((unsigned)target>=game->room.count) return -1;
-        room=game->room.rooms+target;
-        if (strcmp(room->name,"rmMainMenu")) return -1;
         room_report("Title End Step requested rmMainMenu\n");
-        DataWin_loadRoomPayload(game,target);
-        int result=startup_main_play(game,room,0,options_frame);
-        DataWin_freeRoomPayload(room);
-        unload_scene();
-        if (failed || result<0) return -1;
-        if (sample || result==4) return 0;
+        int result;
+        for (;;) {
+            if ((unsigned)target>=game->room.count || !game->room.rooms[target].present) return -1;
+            room=game->room.rooms+target;
+            if (strcmp(room->name,"rmMainMenu") && strcmp(room->name,"rmMultiplayerSelectMode")) return -1;
+            room_report(target==22 ? "Entering Competition\n" : "Entering Mode Select\n");
+            DataWin_loadRoomPayload(game,target);
+            result=startup_main_play(game,room,0,options_frame);
+            DataWin_freeRoomPayload(room);
+            unload_scene();
+            if (failed || result<0) return -1;
+            if (sample) {
+                if (target==22) return 0;
+                target=22;
+                continue;
+            }
+            if (result==4) return 0;
+            if (result!=18 && result!=22) break;
+            target=result;
+        }
         if (result==0) return -1;
         char line[128];
         snprintf(line,sizeof(line),"Unbound room destination %d. Returning to preview.\n",result);

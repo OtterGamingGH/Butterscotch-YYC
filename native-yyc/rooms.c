@@ -1,3 +1,4 @@
+#include "linked.h"
 #include "boot.h"
 #include <stdio.h>
 extern int test_graphics(DataWin *, int, int, const Instance *), test_audio(DataWin *);
@@ -78,6 +79,19 @@ static int test_title_route(DataWin *game, int room_index, int *title_room, Inst
         DataWin_freeRoomPayload(game->room.rooms+18);
         room_report(passed ? "PASS: native main menu confirm\n" : "FAIL: native main menu\n");
     }
+    if (passed && game->room.count>22 && game->room.rooms[22].present) {
+        DataWin_loadRoomPayload(game,22);
+        const int expected[]={37,23,23,23,18,18};
+        for (int i=0;i<6;++i) {
+            int target=startup_main_play(game,game->room.rooms+22,i,NULL);
+            char line[100];
+            snprintf(line,sizeof(line),"Competition input %d requested room %d, expected %d\n",i,target,expected[i]);
+            room_report(line);
+            if (target!=expected[i]) passed=0;
+        }
+        DataWin_freeRoomPayload(game->room.rooms+22);
+        room_report(passed ? "PASS: Competition returned to mode selection\n" : "FAIL: Competition return\n");
+    }
     if (passed) *title_room=room_index;
     room_report(passed ? "PASS: original title menu Alarm 0 reveals the prompt and Draw submits it\n" :
                          "FAIL: original title menu visibility alarm or draw command\n");
@@ -101,7 +115,7 @@ int test_rooms(void) {
     };
     DataWin *dw=DataWin_parse(path,options);
     if (!dw) return 0;
-    int passed=check_game_objects(dw);
+    int passed=check_game_objects(dw) && test_chains(dw);
     unsigned loaded=0,placements=0;
     for (unsigned i=0;i<dw->room.count && passed;i++) {
         Room *room=&dw->room.rooms[i];

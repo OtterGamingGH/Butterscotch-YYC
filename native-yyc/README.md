@@ -2,6 +2,8 @@
 
 Install Butterscotch-YYC.vpk as its own application (STYP00002) and extract the standalone data ZIP into ux0:data/. The app starts in rmTitleScreen. Press Select to reach the Vita preview menu. Select **Run diagnostics** to exercise the ARMv7 event, room, graphics, save and audio checks. The suite writes results to ux0:data/stt-yyc-object.txt and exits. In Vita3K enable surface synchronization for framebuffer readback. See the project README for capture and unattended diagnostic flags.
 
+The shared linker writes `build/link-report.csv` for all declared object events. See the [linker notes](../docs/DEVELOPMENT.md#shared-arm-event-linker) for runtime requirements and test limitations.
+
 ## What executes
 
 The registry generator matches OBJT declarations in game.droid with exported ARM symbols in libyoyo.so. The Butterscotch event tables resolve handlers and parents. The tests check every resolved entry and miss against an independent parent walk. A compiled address identifies a handler. Execution requires an additional native binding for that handler and its dependencies.

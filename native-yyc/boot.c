@@ -1,6 +1,6 @@
 #include "boot_ids.h"
 #include "boot.h"
-#include "lifecycle.h"
+#include "linked.h"
 #include "yyc_values.h"
 #include <limits.h>
 #include <math.h>
@@ -8,7 +8,7 @@
 typedef struct {
     Slot *(*const *methods)(void *, int);
     Instance instance;
-    Slot variables[YYC_floor - YYC_unlock_knuckles + 1];
+    Slot variables[YYC_game_type - YYC_unlock_knuckles + 1];
 } BootInstance;
 
 typedef struct {
@@ -26,8 +26,8 @@ typedef struct {
     int font, music, gain_ms;
     unsigned context_depth, keys, option_count;
     int align, colour, confirmed, palette;
-    MenuCommand commands[32];
-    char translations[9][64];
+    MenuCommand commands[48];
+    char translations[20][64];
     Slot elements[7][11];
     unsigned sound_requests;
     Instance *transient;
@@ -70,7 +70,7 @@ Slot boot_genesis_value, boot_background_value, boot_utility_value, boot_action_
 
 static Slot *lookup(void *opaque, int key) {
     BootInstance *actor = opaque;
-    if (key < YYC_unlock_knuckles || key > YYC_floor) unexpected_call();
+    if (key < YYC_unlock_knuckles || key > YYC_game_type) unexpected_call();
     return actor->variables + key - YYC_unlock_knuckles;
 }
 
@@ -177,6 +177,11 @@ void boot_goto_next(void) {
     runtime->next_room = next;
 }
 
+extern void comp_room(BootInstance *, BootInstance *);
+extern void comp_placement(BootInstance *, BootInstance *);
+extern Slot *comp_init(BootInstance *, BootInstance *, Slot *, int, Slot **);
+extern Slot *comp_confirm(BootInstance *, BootInstance *, Slot *, int, Slot **);
+extern Slot *comp_return(BootInstance *, BootInstance *, Slot *, int, Slot **);
 extern Slot *game_init(BootInstance *, BootInstance *, Slot *, int, Slot **);
 extern Slot *game_confirm(BootInstance *, BootInstance *, Slot *, int, Slot **);
 extern Slot *game_return(BootInstance *, BootInstance *, Slot *, int, Slot **);
@@ -216,6 +221,9 @@ Slot *boot_legacy_call(BootInstance *self, BootInstance *other, Slot *out, int a
     if (function == YYC_script_execute) {
         if (argc != 1) unexpected_call();
         int script = id_number(args[0]);
+        if (script == YYC_comp_init) return comp_init(self, other, out, 0, NULL);
+        if (script == YYC_comp_confirm) return comp_confirm(self, other, out, 0, NULL);
+        if (script == YYC_comp_return) return comp_return(self, other, out, 0, NULL);
         if (script == YYC_menu_main_game_init) return game_init(self, other, out, 0, NULL);
         if (script == YYC_game_return) return game_return(self, other, out, 0, NULL);
         if (script == YYC_game_confirm) return game_confirm(self, other, out, 0, NULL);
@@ -471,7 +479,8 @@ Slot *boot_audio_request(BootInstance *self, BootInstance *other, Slot *out, int
 
 void *boot_get_static(int script) {
     // Chance materializes a script-static scope without reading or writing it.
-    if (!runtime || (script != YYC_chance && script != YYC_zig_to_room &&
+    if (!runtime || (script != YYC_comp_init && script != YYC_comp_confirm && script != YYC_comp_return &&
+        script != YYC_chance && script != YYC_zig_to_room &&
         script != YYC_menu_main_menu_init && script != YYC_menu_main_menu_confirm &&
         script != YYC_sin_oscillate && script != YYC_menu_main_game_init &&
         script != YYC_game_confirm && script != YYC_game_return && script != YYC_draw_option)) unexpected_call();
@@ -848,7 +857,7 @@ Slot *title_set_music(BootInstance *self, BootInstance *other, Slot *out, int ar
 
 Slot *title_unload_audio(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
     // No audio banks are resident in this standalone scene.
-    if (self != other || argc != 1 || argv[0]->kind != 5) unexpected_call();
+    if (self != other || argc != 1 || (argv[0]->kind != 5 && id_number(argv[0])!=16)) unexpected_call();
     yyc_release(out);
     return out;
 }
@@ -930,11 +939,11 @@ done:
 }
 
 extern const char menu_keys[], menu_controls[];
-Slot menu_strings[15];
+Slot menu_strings[26];
 
 Slot *menu_translate(BootInstance *self, BootInstance *other, Slot *out, int argc, Slot **argv) {
     if (argc != 1) unexpected_call();
-    for (int i = 0; i < 9; ++i) {
+    for (int i = 0; i < 20; ++i) {
         if (strcmp(yyc_string_text(argv[0]), yyc_string_text(menu_strings + 6 + i))) continue;
         yyc_release(out);
         *out = yyc_string_new(runtime->translations[i]);
@@ -948,7 +957,7 @@ void menu_colour(int colour) { runtime->colour = colour; }
 void menu_align(int align) { runtime->align = align; }
 
 static MenuCommand *menu_command(float x, float y) {
-    if (runtime->draw_count >= 32) unexpected_call();
+    if (runtime->draw_count >= 48) unexpected_call();
     MenuCommand *cmd = &runtime->commands[runtime->draw_count++];
     *cmd = (MenuCommand){.x=x, .y=y, .sprite=-1, .sx=1, .sy=1, .palette=runtime->palette, .font=runtime->font, .colour=runtime->colour, .align=runtime->align};
     return cmd;
@@ -1040,11 +1049,11 @@ static int read_menu_strings(StartupRuntime *state) {
     char line[512], key[64], text[64];
     while (fgets(line,sizeof(line),f)) {
         if (sscanf(line," \"%63[^\"]\" : \"%63[^\"]\"",key,text)!=2) continue;
-        for (int i=0;i<9;++i)
+        for (int i=0;i<20;++i)
             if (!strcmp(key,yyc_string_text(menu_strings+6+i))) strcpy(state->translations[i],text);
     }
     fclose(f);
-    for (int i=0;i<9;++i) if (!state->translations[i][0]) return 0;
+    for (int i=0;i<20;++i) if (!state->translations[i][0]) return 0;
     return 1;
 }
 
@@ -1056,15 +1065,15 @@ void menu_destroy(BootInstance *self, BootInstance *other, int argc, Slot **argv
 
 static void clear_menu(StartupRuntime *state) {
     for (int i=0;i<7;++i) for (int j=0;j<11;++j) yyc_release(&state->elements[i][j]);
-    for (int i=YYC_unlock_knuckles;i<=YYC_floor;++i) yyc_release(lookup(&state->controller,i));
+    for (int i=YYC_unlock_knuckles;i<=YYC_game_type;++i) yyc_release(lookup(&state->controller,i));
     state->option_count=0;
 }
 
 int startup_main_play(DataWin *game, Room *room, int input, MenuFrame frame) {
     StartupRuntime state = {.game=game,.room=room,.colour=0xffffff};
     Instance placed[18];
-    if (!room->payloadLoaded || room->creationCodeId!=2597 || room->gameObjectCount!=18 ||
-        !native_stage_room(placed,18,game,room) || room->gameObjects[17].creationCode!=2598) return -1;
+    if (!room->payloadLoaded || (room->creationCodeId!=2597 && room->creationCodeId!=2605) || room->gameObjectCount!=18 ||
+        !native_stage_room(placed,18,game,room) || room->gameObjects[17].creationCode!=room->creationCodeId+1) return -1;
     bind_runtime(&state);
     state.controller.instance=placed[17];
     *lookup(boot_global,YYC_font_advance_s)=(Slot){.real=2170};
@@ -1073,21 +1082,40 @@ int startup_main_play(DataWin *game, Room *room, int input, MenuFrame frame) {
     *lookup(boot_global,YYC_view_width)=(Slot){.real=room->width};
     *lookup(boot_global,YYC_sfx_volume)=(Slot){.real=1};
     const char *p=menu_controls;
-    for (int i=0;i<15;++i) {
+    for (int i=0;i<26;++i) {
         if (i==6) p=menu_keys;
         menu_strings[i]=yyc_string_new(p);
         p+=strlen(p)+1;
     }
     int result=-1;
+    boot_seed_random(0x535454);
+    NativeActor shapes[18];
+    unsigned shape_count=0;
+    LinkedActor *linked=calloc(room->gameObjectCount,sizeof(*linked));
+    if (!linked) goto done;
+    for (unsigned i=0;i<room->gameObjectCount;++i) {
+        if (placed[i].objectIndex<1482 || placed[i].objectIndex>1487) continue;
+        LinkedActor *body=linked+shape_count;
+        linked_init(body,placed+i,game);
+        shapes[shape_count++]=(NativeActor){.instance=placed+i,.linked=body};
+        if (!linked_dispatch(body,14,0)) goto done;
+    }
+    if (!native_create(shapes,shape_count)) goto done;
     NativeActor actor={&state.controller.instance,&state.controller,menu_bindings,
                        sizeof(menu_bindings)/sizeof(*menu_bindings)};
     if (!read_menu_strings(&state) || !native_create(&actor,1)) goto done;
-    main_placement(&state.controller,&state.controller);
-    main_room(&state.controller,&state.controller);
+    int competition=room->creationCodeId==2605;
+    if (competition) {
+        comp_placement(&state.controller,&state.controller);
+        comp_room(&state.controller,&state.controller);
+    } else {
+        main_placement(&state.controller,&state.controller);
+        main_room(&state.controller,&state.controller);
+    }
     unsigned changes=0;
     for (unsigned tick=0;frame || tick<500;++tick) {
         state.draw_count=0;
-        if (!native_step(&actor,1) || !native_draw(&actor,1) || state.context_depth) goto done;
+        if (!native_step(shapes,shape_count) || !native_step(&actor,1) || !native_draw(&actor,1) || state.context_depth) goto done;
         if (state.confirmed==4) { result=4; break; }
         if (state.fade.instance.active) {
             if ((unsigned)state.fade_target>=game->room.count ||
@@ -1113,10 +1141,11 @@ int startup_main_play(DataWin *game, Room *room, int input, MenuFrame frame) {
             state.confirmed=0;
         }
         int keys=frame ? frame(room,placed,state.commands,state.draw_count,tick) :
+            competition ? (tick>=120 && tick<120+input*15 && tick%15==0 ? 8 : tick==220 ? (input==5 ? 16 : 1) : 0) :
             tick==120 ? 8 : tick==140 ? (input==1 || input>=5 ? 4 : input>2 ? 8 : 0) :
             tick==150 && input==4 ? 8 : tick==160 ? 1 :
             tick==320 && input==6 ? 8 : tick==350 ? (input==1 ? 16 : 1) : 0;
-        if (!frame && input==1 && (tick==121 || tick==141 || tick==340 || tick==490)) {
+        if (!competition && !frame && input==1 && (tick==121 || tick==141 || tick==340 || tick==490)) {
             int index=id_number(lookup(&state.controller,YYC_options_id));
             if ((tick==121 && index!=1) || (tick==141 && index!=0) ||
                 (tick==340 && state.option_count!=3) || (tick==490 && state.option_count!=4)) goto done;
@@ -1128,9 +1157,30 @@ int startup_main_play(DataWin *game, Room *room, int input, MenuFrame frame) {
         state.start_pressed=keys&2;
     }
 done:
-    for (int i=0;i<15;++i) yyc_release(menu_strings+i);
+    for (unsigned i=0;i<shape_count;++i) linked_clear(linked+i);
+    free(linked);
+    for (int i=0;i<26;++i) yyc_release(menu_strings+i);
     clear_menu(&state);
     runtime=NULL;
     boot_global=NULL;
     return yyc_live_strings() ? -1 : result;
+}
+
+Slot *menu_nine(BootInstance *self,BootInstance *other,Slot *out,int argc,Slot **a) {
+    if (argc!=6 || id_number(a[0])!=2274 || number(a[5])) unexpected_call();
+    MenuCommand *cmd=menu_command(number(a[1]),number(a[2]));
+    cmd->sprite=2274;
+    cmd->sx=number(a[3]);
+    cmd->sy=number(a[4]);
+    yyc_release(out);
+    return out;
+}
+
+Slot *menu_extended(BootInstance *self,BootInstance *other,Slot *out,int argc,Slot **a) {
+    if (argc!=5 || runtime->font!=2171 || runtime->align) unexpected_call();
+    menu_text(self,other,out,3,a);
+    MenuCommand *cmd=runtime->commands+runtime->draw_count-1;
+    cmd->line_height=id_number(a[3]);
+    cmd->wrap=id_number(a[4]);
+    return out;
 }

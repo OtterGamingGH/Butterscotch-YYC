@@ -1,9 +1,10 @@
 """Relink audited no-op and inherited-only bodies from the event registry."""
 import csv
+from scalar_link import link
 import struct
 from pathlib import Path
 
-def generate(image, registry, emit):
+def generate(image, registry, emit, elf):
     def u(pos):
         return struct.unpack_from('<I',image,pos)[0]
     def relative(pc,target):
@@ -24,7 +25,7 @@ def generate(image, registry, emit):
         name='wrap_'+str(a)
         if image[a:a+20]==image[leaf:leaf+20] and relative(a+8,a+20)==relative(leaf+8,leaf+20):
             emit(name,a,24,{}, {20:('owner_cell',8)})
-            bindings.append((a,name,False))
+            bindings.append((a,name,False,0))
             continue
         def matches(base):
             for off in range(0,0x84,4):
@@ -40,12 +41,13 @@ def generate(image, registry, emit):
         refs={lit:(cell,pc) for pc,lit,cell in got}
         refs[0x84]=(label,0x1c)
         emit(name,a,0x94,{0x54:'chain_inherited'},refs)
-        bindings.append((a,name,True))
+        bindings.append((a,name,True,0))
+    link(image, elf, records, emit, bindings)
     # The per-handler body is pinned by the ELF hash and all relocation targets above.
     with Path('wrappers.inc').open('w') as f:
-        for _,name,_ in bindings:
+        for _,name,_,_ in bindings:
             print(f'extern void {name}(void *,void *);',file=f)
-        print('static const struct { unsigned address; void (*fn)(void*,void*); int inherited; } bindings[]={',file=f)
-        for a,name,inherit in sorted(bindings):
-            print(f'{{{a:#x},{name},{int(inherit)}}},',file=f)
+        print('static const struct { unsigned address; void (*fn)(void*,void*); int inherited,requirements; } bindings[]={',file=f)
+        for a,name,inherit,requirements in sorted(bindings):
+            print(f'{{{a:#x},{name},{int(inherit)},{requirements}}},',file=f)
         print('};',file=f)

@@ -13,6 +13,7 @@ typedef struct {
     void *abi_actor;
     const NativeBinding *bindings;
     unsigned binding_count;
+    struct LinkedActor *linked;
 } NativeActor;
 
 typedef struct {

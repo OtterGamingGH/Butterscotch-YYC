@@ -337,6 +337,7 @@ def emit_boot(image, event):
         0x244b2e0, 0x24518b0, 0x24518c0, 0x24518d0, 0x24bbfe0, 0x24bbff0,
         0x24bc000, 0x24bc010, 0x24bc020, 0x24bc030, 0x236a660, 0x24519b0,
         0x24519c0, 0x24517a0, 0x24517b0, 0x24517c0, 0x24517d0,
+        0x2451a60, 0x2451a70, 0x2451a80, 0x2451ac0, 0x24570e0,
     )
     for i, addr in enumerate(menu_args):
         print('.balign 8')
@@ -360,12 +361,14 @@ def emit_boot(image, event):
     title_calls.update({
         0x22ce0c0: 'boot_get_object', 0x22ec3e0: 'boot_get_static',
         0x22ce070: 'boot_not_equal_int', 0x22ed300: 'menu_translate',
+        0x13e2484: 'yyc_retain_copy', 0x22ed050: 'boot_resize_view',
         0x13dec38: 'yyc_retain_copy', 0x1fe5be0: 'yyc_retain_copy',
         0x1fe74d8: 'yyc_retain_copy', 0x1fea6e0: 'yyc_retain_copy',
         0x11b1790: 'yyc_retain_copy', 0x1fec5b8: 'yyc_retain_copy',
         0x22edd50: 'menu_sine', 0x22ce1b0: 'menu_event_user',
         0x22ed950: 'menu_exit', 0x22ed520: 'menu_sprite',
         0x22ed910: 'menu_align', 0x22dc240: 'menu_colour',
+        0x22ee910: 'menu_nine', 0x22edf00: 'menu_extended',
         0x22ed580: 'menu_text', 0x22ee940: 'draw_option',
         0x22ed940: 'menu_item', 0x22ed920: 'menu_sprite_ext',
         0x22ec710: 'menu_palette', 0x22ec720: 'menu_palette_reset',
@@ -373,7 +376,7 @@ def emit_boot(image, event):
         0x22ec640: 'menu_min', 0x22ce060: 'menu_destroy', 0x13e03f0: 'yyc_retain_copy',
     })
     print('.section .rodata\n.global menu_keys, menu_controls')
-    label('menu_keys', 0x8cb067, 119)
+    label('menu_keys', 0x8cb067, 296)
     label('menu_controls', 0x8d2a51, 42)
     label('title_room_create_name', 0x7c3864, image.index(0, 0x7c3864) - 0x7c3864 + 1)
     label('title_circle_name', 0x776dfd, image.index(0, 0x776dfd) - 0x776dfd + 1)
@@ -590,6 +593,23 @@ def emit_boot(image, event):
         0x27461b0: 'menu_strings + 64',
         0x27461c0: 'menu_strings + 80',
     }
+    # Competition uses the same inherited menu controller and a separate room.
+    for name, pos in [('comp_room', 0x7e021d), ('comp_placement', 0x77e055),
+                      ('comp_init', 0x78aa0b), ('comp_confirm', 0x7a65d0), ('comp_return', 0x7e5dcb)]:
+        label(name + '_name', pos, image.index(0, pos) - pos + 1)
+        cells[pos] = name + '_name'
+    cells.update({
+        0x2358608: 'boot_comp_init_cell',
+        0x23562b0: 'boot_comp_init_cell', 0x23562c0: 'boot_comp_confirm_cell',
+        0x23562d0: 'boot_comp_confirm_cell', 0x23562c4: 'boot_comp_return_cell',
+        0x23562e8: 'boot_comp_return_cell', 0x2351fe8: 'boot_pad_one_cell',
+        0x2351fec: 'boot_pad_two_cell', 0x235202c: 'boot_classic_cell',
+        0x2352004: 'boot_game_type_cell', 0x23562d4: 'menu_arg_23_cell',
+        0x23562d8: 'menu_arg_24_cell', 0x23562dc: 'menu_arg_25_cell',
+        0x23562ec: 'menu_arg_26_cell', 0x2358604: 'menu_arg_27_cell',
+    })
+    for i in range(11):
+        cells[0x2738740 + i * 16] = f'menu_strings + {(15+i)*16}'
     # ARM PIC loads fetch an offset from the literal pool, then use PC
     # plus that register to address a GOT cell or a local string.
     def menu_event(name, start, size):
@@ -636,3 +656,9 @@ def emit_boot(image, event):
     menu_event('game_confirm', 0x13e08e4, 1104)
     menu_event('game_return', 0x13e0f1c, 384)
     menu_event('draw_option', 0x13da314, 6592)
+
+    menu_event('comp_room', 0x156e15c, 1068)
+    menu_event('comp_placement', 0x156e628, 376)
+    menu_event('comp_init', 0x13e1284, 4280)
+    menu_event('comp_confirm', 0x13e2758, 1912)
+    menu_event('comp_return', 0x13e30b8, 380)
