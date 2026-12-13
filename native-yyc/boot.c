@@ -1100,6 +1100,8 @@ int startup_main_play(DataWin *game, Room *room, int input, MenuFrame frame) {
         shapes[shape_count++]=(NativeActor){.instance=placed+i,.linked=body};
         if (!linked_dispatch(body,14,0)) goto done;
     }
+    NativeScene shape_scene={shapes,shape_count,18};
+    for (unsigned i=0;i<shape_count;i++) linked[i].scene=&shape_scene;
     if (!native_create(shapes,shape_count)) goto done;
     NativeActor actor={&state.controller.instance,&state.controller,menu_bindings,
                        sizeof(menu_bindings)/sizeof(*menu_bindings)};
@@ -1115,7 +1117,7 @@ int startup_main_play(DataWin *game, Room *room, int input, MenuFrame frame) {
     unsigned changes=0;
     for (unsigned tick=0;frame || tick<500;++tick) {
         state.draw_count=0;
-        if (!native_step(shapes,shape_count) || !native_step(&actor,1) || !native_draw(&actor,1) || state.context_depth) goto done;
+        if (!native_scene_step(&shape_scene) || !native_step(&actor,1) || !native_draw(&actor,1) || state.context_depth) goto done;
         if (state.confirmed==4) { result=4; break; }
         if (state.fade.instance.active) {
             if ((unsigned)state.fade_target>=game->room.count ||

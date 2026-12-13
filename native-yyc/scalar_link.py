@@ -10,6 +10,12 @@ import subprocess
 # The two cleanup paths are only reachable during exception unwinding or a
 # failed stack canary. Neither may return through the Android runtime.
 CALLS = {
+    0x22cde60: 'linked_with', 0x22cde90: 'linked_next', 0x22cdea0: 'linked_end',
+    0x22cdee0: 'linked_drop',
+    0x22ce010: 'linked_write_ref', 0x22ce0b0: 'linked_write',
+    0x22ce1a0: 'linked_write', 0x22ce2e0: 'linked_write_ref',
+    0x22ce0c0: 'linked_checked', 0x22ce210: 'linked_checked_ref',
+    0x22ce320: 'linked_read_ref', 0x22ce330: 'linked_read', 0x22e7440: 'linked_read',
     0x22cbb18: 'unexpected_call', 0x8d3f44: 'unexpected_call',
     0x22cdec0: 'unexpected_call', 0x22cded0: 'yyc_release',
     0x22cde80: 'yyc_release', 0x22cde70: 'yyc_assign', 0x22cdfd0: 'yyc_assign',
@@ -29,7 +35,7 @@ CELLS = {
 BUILTINS = ('alarm image_speed image_index image_alpha image_angle image_blend image_xscale '
             'image_yscale sprite_index mask_index depth visible solid persistent x y speed '
             'direction hspeed vspeed gravity gravity_direction friction image_number sprite_width '
-            'sprite_height id object_index xstart ystart xprevious yprevious path_index path_position timeline_index timeline_loop timeline_position timeline_running timeline_speed').split()
+            'sprite_height id object_index xstart ystart xprevious yprevious path_index path_position timeline_index timeline_loop timeline_position timeline_running timeline_speed layer').split()
 
 
 def symbols(elf):
@@ -78,7 +84,11 @@ def link(image, elf, records, emit, bindings):
                 if w>>24 == 0xeb:
                     if dest==0x22ce060 and (word(pc-8),word(pc-4))!=(0xe3a02000,0xe3a03000):
                         missing.add('instance_destroy:arguments')
-                    if dest in targets: calls[pc-start]=targets[dest]
+                    # Only snapshot allocations pass linked_free's ownership check. No
+                    # general-purpose YYFree binding for other allocations.
+                    if dest==0x22cdeb0 and 'linked_with' in calls.values():
+                        calls[pc-start]='linked_free'
+                    elif dest in targets: calls[pc-start]=targets[dest]
                     else: missing.add('call:'+plt.get(dest,hex(dest)))
                 elif w&0x01000000 or not start<=dest<end:
                     missing.add('branch:'+hex(dest))
@@ -156,6 +166,8 @@ def link(image, elf, records, emit, bindings):
                     requirements = int(any(c=='linked_global_cell' for c,_ in refs.values()))
                     if {'linked_self','linked_sprite'}.intersection(calls.values()):
                         requirements |= 2
+                    if any(c.startswith(('linked_with','linked_read','linked_checked','linked_write')) for c in calls.values()):
+                        requirements |= 4
                     bindings.append((a,label,list(calls.values()).count('chain_inherited'),requirements))
             counts[status]+=1
             out.writerow([row['object'],row['event'],row['subtype'],hex(a),status,complete(row),'|'.join(sorted(missing))])
@@ -164,7 +176,7 @@ def link(image, elf, records, emit, bindings):
     for i in ids.values():
         print(f'linked_cell_{i}: .word linked_key_{i}\nlinked_key_{i}: .word 0, {i}')
     with open('linked_keys.inc','w') as f:
-        for key in BUILTINS+['ViewWidth']: print(f'#define LK_{key} {ids[key]}',file=f)
+        for key in BUILTINS+['ViewWidth','SaveRoll','Action','absolute_y']: print(f'#define LK_{key} {ids[key]}',file=f)
         ready=sum(complete(r)=='ready' for r in records)
         print(f'#define LINKED_CHAINS {ready}',file=f)
     print('.text')

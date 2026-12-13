@@ -11,6 +11,7 @@ typedef struct LinkedActor {
     unsigned count,calls;
     bool fixture;
     struct LinkedActor *globals;
+    const NativeScene *scene;
     void (*draw)(const Instance *);
     int owner,type,sub;
     struct { int key; Slot slot; } slots[64];
@@ -18,6 +19,9 @@ typedef struct LinkedActor {
 
 void linked_init(LinkedActor *,Instance *,const DataWin *);
 bool linked_dispatch(LinkedActor *,int,int);
+bool linked_dispatch_other(LinkedActor *,LinkedActor *,int,int);
+void linked_scope(LinkedActor **,LinkedActor **);
+int test_scene_access(DataWin *);
 void linked_clear(LinkedActor *);
 int test_chains(DataWin *);
 #endif

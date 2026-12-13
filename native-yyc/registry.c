@@ -141,7 +141,7 @@ static double scalar(const Slot *s) {
     return s->real;
 }
 
-#define FIELDS(X) X(x,x) X(y,y) X(depth,depth) X(sprite_index,spriteIndex) X(mask_index,maskIndex) \
+#define FIELDS(X) X(x,x) X(y,y) X(layer,layer) X(depth,depth) X(sprite_index,spriteIndex) X(mask_index,maskIndex) \
     X(image_index,imageIndex) X(image_speed,imageSpeed) X(image_angle,imageAngle) \
     X(image_xscale,imageXscale) X(image_yscale,imageYscale) X(image_alpha,imageAlpha) \
     X(gravity,gravity) X(gravity_direction,gravityDirection) X(friction,friction) \
@@ -212,7 +212,7 @@ void linked_get(Chain *a,int key,int index,Slot *out,int one,int two) {
 #undef FIELDS
 
 void linked_destroy(Chain *self,Chain *other,int argc,Slot **args) {
-    if (self!=other || argc) unexpected_call();
+    if (argc) unexpected_call();
     self->inst->destroyed=true;
     self->inst->active=false;
 }
@@ -262,7 +262,8 @@ static unsigned chain_length(int object,int type,int sub,const Chain *actor) {
         int idx=binding(addr);
         if (idx<0) return 0;
         if (actor && (((bindings[idx].requirements&1) && !actor->globals) ||
-            ((bindings[idx].requirements&2) && !actor->draw))) return 0;
+            ((bindings[idx].requirements&2) && !actor->draw) ||
+            ((bindings[idx].requirements&4) && !actor->scene))) return 0;
         length+=multiplicity;
         multiplicity*=bindings[idx].inherited;
         if (!bindings[idx].inherited) break;
@@ -274,7 +275,7 @@ void chain_inherited(Chain *state,void *other) {
     int owner,addr=resolve_chain(native_parent(state->owner),state->type,state->sub,&owner);
     if (addr<0) return;
     int idx=binding(addr);
-    if (idx<0 || other!=state) unexpected_call();
+    if (idx<0 || !other) unexpected_call();
     int previous=state->owner;
     state->owner=owner;
     state->calls++;
@@ -282,6 +283,10 @@ void chain_inherited(Chain *state,void *other) {
     state->owner=previous;
 }
 bool linked_dispatch(Chain *a,int type,int sub) {
+    return linked_dispatch_other(a,a,type,sub);
+}
+bool linked_dispatch_other(Chain *a,Chain *other,int type,int sub) {
+    if (!a || !a->inst || !other || other->game!=a->game) return false;
     int id=a->inst->objectIndex,owner;
     int addr=resolve_chain(id,type,sub,&owner);
     if (addr<0) return true;
@@ -293,12 +298,21 @@ bool linked_dispatch(Chain *a,int type,int sub) {
     Chain *saved=linked_global;
     linked_global=a->globals;
     unsigned depth=context_count;
-    bindings[binding(addr)].fn(a,a);
+    Chain *saved_self=a,*saved_other=other;
+    linked_scope(&saved_self,&saved_other);
+    bindings[binding(addr)].fn(a,other);
+    linked_scope(&saved_self,&saved_other);
     linked_global=saved;
-    return context_count==depth;
+    return context_count==depth && saved_self==a && saved_other==other;
 }
 
-int test_chains(DataWin *dw) {
+// Include one target per object in isolated tests of scene-dependent
+// chains. No game instances, game globals or saves are changed here.
+typedef struct {
+    Chain actor;
+    Instance instance;
+} TestPeer;
+static int run_chains(DataWin *dw,TestPeer *peers,NativeActor *actors) {
     unsigned entries=0,invocations=0;
     for (unsigned id=0;id+1<COUNT(objects);id++) {
         for (unsigned k=objects[id].start;k<objects[id+1].start;k++) {
@@ -309,6 +323,8 @@ int test_chains(DataWin *dw) {
             if (!native_init_instance(&instance,dw,id,100001,0,0)) return 0;
             // The abstract menu parent gets its sprite from a concrete child.
             if (id==1479) instance.spriteIndex=dw->objt.objects[1483].spriteId;
+            // rmSPZ1 objMakeCoasterStop reads its own authored instance ID.
+            if (id==1411) instance.instanceId=104364;
             Chain state;
             linked_init(&state,&instance,dw);
             Chain globals;
@@ -316,9 +332,27 @@ int test_chains(DataWin *dw) {
             globals.fixture=state.fixture=true;
             state.globals=&globals;
             state.draw=check_command;
+            NativeScene scene={actors,0,dw->objt.count+1};
+            if (!chain_length(id,type,sub,&state)) {
+                state.scene=&scene;
+                actors[scene.count++]=(NativeActor){.instance=&instance,.linked=&state};
+                for (unsigned j=0;j<dw->objt.count;j++) {
+                    if (j==id || !dw->objt.objects[j].present) continue;
+                    TestPeer *p=peers+j;
+                    if (!native_init_instance(&p->instance,dw,j,110000+j,0,0)) return 0;
+                    linked_init(&p->actor,&p->instance,dw);
+                    p->actor.fixture=true;
+                    p->actor.globals=&globals;
+                    p->actor.scene=&scene;
+                    p->actor.draw=check_command;
+                    actors[scene.count++]=(NativeActor){.instance=&p->instance,.linked=&p->actor};
+                }
+            }
+
             *linked_lookup(&globals,LK_ViewWidth)=(Slot){.real=400};
             // Isolated ABI fixture. Missing scalar reads in these tests receive
             // one. Live actors instead keep the normal undefined value.
+
             probe_owner=0;
             uintptr_t trace=probe_trace;
             if (!linked_dispatch(&state,type,sub) || state.calls!=expected || state.owner!=(int)id ||
@@ -329,10 +363,12 @@ int test_chains(DataWin *dw) {
                 room_report(error);
                 linked_clear(&state);
                 linked_clear(&globals);
+                for (unsigned j=1;j<scene.count;j++) linked_clear(actors[j].linked);
                 return 0;
             }
             linked_clear(&state);
             linked_clear(&globals);
+            for (unsigned j=1;j<scene.count;j++) linked_clear(actors[j].linked);
             entries++;
             invocations+=state.calls;
         }
@@ -367,4 +403,13 @@ int check_game_objects(DataWin *dw) {
         if (k!=objects[id+1].start) return 0;
     }
     return 1;
+}
+
+int test_chains(DataWin *dw) {
+    TestPeer *peers=calloc(dw->objt.count,sizeof(*peers));
+    NativeActor *actors=calloc(dw->objt.count+1,sizeof(*actors));
+    int ok=peers && actors && run_chains(dw,peers,actors);
+    free(actors);
+    free(peers);
+    return ok;
 }

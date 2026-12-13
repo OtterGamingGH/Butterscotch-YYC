@@ -115,7 +115,7 @@ int test_rooms(void) {
     };
     DataWin *dw=DataWin_parse(path,options);
     if (!dw) return 0;
-    int passed=check_game_objects(dw) && test_chains(dw);
+    int passed=check_game_objects(dw) && test_scene_access(dw) && test_chains(dw);
     unsigned loaded=0,placements=0;
     for (unsigned i=0;i<dw->room.count && passed;i++) {
         Room *room=&dw->room.rooms[i];

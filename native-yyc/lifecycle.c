@@ -97,6 +97,10 @@ bool native_spawn(NativeScene *scene, NativeActor actor) {
     for (unsigned i = 0; i < scene->count; ++i) {
         if (scene->actors[i].instance->instanceId == actor.instance->instanceId) return false;
     }
+    if (actor.linked) {
+        if (actor.linked->inst!=actor.instance) return false;
+        actor.linked->scene=scene;
+    }
     unsigned position = scene->count++;
     scene->actors[position] = actor;
     if (!dispatch(&actor, EVENT_CREATE, 0)) {

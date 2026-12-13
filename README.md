@@ -44,6 +44,8 @@ Find the VPK in native-yyc/build. The generator verifies the runner hash, maps g
 
 The build writes `native-yyc/build/link-report.csv` with a row for each of the 6,169 object events. It identifies missing calls, data references and parent handlers in the shared scalar dispatcher. Separate adapters handle specific startup and menu events. The counts measure linkage and isolated test coverage. They do not measure gameplay completion.
 
+The shared runtime supports instance loops and scalar reads and writes between linked actors. Diagnostics exercise the original launcher and background alarms against multiple instances. The Robotnik Winter check covers parallax state changes in isolation. Playable zones and collision detection are still pending.
+
 The Competition menu shows Campaign, Balloon, Battle, Race and Back. The original controller handles selection and room requests. The Vita renderer uses the game's palette columns for selected labels and menu bars, and the original nine-slice panel for descriptions. The six types of moving background shapes use their compiled Create events and inherited Step logic. English text spacing and the wrap layout still need comparison against the Android release.
 
 The diagnostic suite runs the original compiled `rmStart` room Create function and verifies its four room destinations with all eight combinations of the unlock flags. The default destination selects the real `rmBootUp` room payload. Its original boot controller Create, Step and alarm handlers run through 277 neutral-input ticks. Both alarm handlers fire in their original slot order and issue their sound cues to the audio boundary. The compositor uses the resulting layer state and cartridge instance from the game data.
