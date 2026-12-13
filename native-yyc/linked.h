@@ -24,4 +24,8 @@ void linked_scope(LinkedActor **,LinkedActor **);
 int test_scene_access(DataWin *);
 void linked_clear(LinkedActor *);
 int test_chains(DataWin *);
+LinkedActor *linked_target(LinkedActor *,LinkedActor *,int,unsigned *);
+double linked_bbox(LinkedActor *,int);
+bool native_collisions(const NativeScene *);
+int test_collision(DataWin *);
 #endif

@@ -157,7 +157,7 @@ bool native_scene_step(const NativeScene *scene) {
         inst->x += inst->hspeed;
         inst->y += inst->vspeed;
     }
-    return dispatch_all(actors, scene->count, EVENT_STEP, STEP_END);
+    return native_collisions(scene) && dispatch_all(actors, scene->count, EVENT_STEP, STEP_END);
 }
 
 bool native_step(const NativeActor *actors, unsigned count) {

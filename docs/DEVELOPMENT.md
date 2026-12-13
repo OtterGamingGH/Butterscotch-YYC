@@ -110,7 +110,7 @@ An actor must opt into shared dispatch with a LinkedActor. Set its instance and 
 
 The diagnostics run each complete chain separately with synthetic scalar inputs. Unset fixture slots start at one, the view width is 400 and the abstract 90s parent gets a concrete child sprite. The test checks dispatch, inherited call counts, owner and context restoration, finite draw arguments and agreement with the build-time chain count. It supplies the same actor for self and other. Real collisions, room-specific globals, resource ownership and complete gameplay need separate tests. Avoid enabling a whole room on the strength of the fixture result.
 
-For the 1.2.8 ARMv7 input, the expected generic report contains 1,550 wrappers and 1,702 additional bodies. Of these, 60 need a missing parent. The runtime should exercise 3,192 complete chains and 5,771 calls. To expand coverage, group the blocked rows by dependency and inspect actual calling sites before adding a service. Legacy function dispatch and collision handling are common outstanding requirements.
+For the 1.2.8 ARMv7 input, the expected generic report contains 1,550 wrappers and 1,773 additional bodies. Of these, 60 need a missing parent. The runtime should exercise 3,263 complete chains and 5,865 calls. To expand coverage, group the blocked rows by dependency and inspect actual calling sites before adding a service. The report still has 2,846 blocked bodies. Major dependencies include instance creation, camera queries and sound scripts.
 
 ## Instance iteration and cross-instance access
 
@@ -118,5 +118,16 @@ The bridge in [scene_access.c](../native-yyc/scene_access.c) implements scalar r
 
 - The original ARMv7 iterator uses four 32-bit fields for the saved self, saved other, allocation and cursor. The bridge snapshots live matches at entry and walks the snapshot backwards. Added actors become visible to the next loop. Destroyed or inactive actors are skipped. Nested loops restore both scopes. Inline cleanup accepts only owned iterator allocations.
 - Object IDs include descendants. Instance IDs begin at 100000. A scalar read uses the first match in scene order. Object writes reach all live matches. The bridge supports self, other, all, noone and an attached global actor. Indexed access is limited to alarms. Custom scalar slots use YYC assignment and retain string ownership. General arrays, structs, object changes and unlinked actors remain outside this path.
-- Pass distinct self and other actors through linked_dispatch_other when an event supplies a counterpart. This handles the calling convention. A collision scheduler still needs to choose actual pairs and event order.
+- Pass distinct self and other actors through linked_dispatch_other when an event supplies a counterpart. The collision pass does this automatically for linked actors.
 - The general test gives scene-dependent chains synthetic peers for present object types. The rmSPZ1 coaster trigger uses its authored ID 104364. This coverage checks ABI and dispatch only. The dedicated tests separately run the compiled launcher alarm on two matching characters, the two Robotnik Winter parallax alarms, and the final background alarm. They assert actual field values, filtering and cleanup. Further tests cover nested loops, a changing scene count, inheritance, exact IDs, alarm masks and string retention.
+
+## Legacy calls and sprite collisions
+
+[scalar_link.py](../native-yyc/scalar_link.py) assigns local IDs to 23 supported legacy functions. Each ID occupies the second word of a function record. The original handler passes self, other, the output slot, the argument count, the ID and an array of slot pointers. Keep the arity table in [collision.c](../native-yyc/collision.c) synchronized with the generator. Unsupported function records block linkage. The direct instance_exists and soft-float absolute value calls use separate entry points.
+
+- Numeric calls cover rounding, trigonometry, interpolation, clamping, point distance and direction, and sprite dimensions, origins and frame counts.
+- Scene calls cover place_meeting, place_empty, instance_place, instance_nearest, distance_to_object, collision_point and collision_rectangle. Use the same scene and selector rules as instance iteration. Only scalar selectors are supported.
+- The collision pass runs after linear movement and before End Step. It checks active linked actors in scene order, resolves target ancestors and uses the inherited event table for the source. It checks each direction separately. Destruction or movement can affect the reverse check. New actors spawned during the pass join on the next pass.
+- The mask override takes precedence over the displayed sprite. Bounds include the origin, scale and rotation. Precise masks use packed MSB-first rows and the current frame. The narrow phase samples world pixel centers. Fractional coordinates, rotated shapes and ordering with multiple simultaneous contacts still need Android comparisons. Solid rollback, tile collisions and physics response remain unfinished.
+
+The diagnostics use the original glass collision handler with a wrecking ball at the exact edge and one pixel inside. A second fixture invokes the original hologram platform alarm with the character mask at two positions and checks State and Speed. These checks use the existing external data package.

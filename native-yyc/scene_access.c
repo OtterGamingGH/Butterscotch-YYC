@@ -79,7 +79,7 @@ static bool matches(const Actor *a,int id) {
     return false;
 }
 
-static Actor *target(Actor *self,Actor *other,int id,unsigned *index) {
+Actor *linked_target(Actor *self,Actor *other,int id,unsigned *index) {
     if (id<0 && id!=-3) {
         if ((*index)++) return NULL;
         if (id==-1) return self;
@@ -111,7 +111,7 @@ int linked_with(With *it,Actor **self,Actor **other,const Slot *value) {
     *it=(With){.self=*self,.other=*other};
     int id=selector(value);
     unsigned index=0,count=0;
-    while (target(*self,*other,id,&index)) count++;
+    while (linked_target(*self,*other,id,&index)) count++;
     if (!count) return 0;
     if (count>(SIZE_MAX-sizeof(Snapshot))/sizeof(Actor *)) unexpected_call();
     Snapshot *node=malloc(sizeof(*node)+count*sizeof(Actor *));
@@ -121,7 +121,7 @@ int linked_with(With *it,Actor **self,Actor **other,const Slot *value) {
     it->items=node->items;
     index=0;
     it->cursor=it->items;
-    for (unsigned i=0;i<count;++i) *it->cursor++=target(*self,*other,id,&index);
+    for (unsigned i=0;i<count;++i) *it->cursor++=linked_target(*self,*other,id,&index);
     return linked_next(it,self,other) ? (int)count : 0;
 }
 
@@ -139,11 +139,11 @@ void linked_end(With *it,Actor **self,Actor **other) {
 
 // A read selects the first live match. A write through an object selector
 // visits all matching instances. Reference-counted strings use YYC ownership.
-static bool builtin(int key) { return key>0 && key<=LK_layer; }
+static bool builtin(int key) { return key>0 && key<=LK_bbox_bottom; }
 
 int linked_read(int id,int key,int index,Slot *out,int one,int two) {
     unsigned pos=0;
-    Actor *a=target(current,partner,id,&pos);
+    Actor *a=linked_target(current,partner,id,&pos);
     if (!a) { yyc_release(out); return 0; }
     if (builtin(key)) linked_get(a,key,index,out,one,two);
     else {
@@ -166,7 +166,7 @@ int linked_write(int id,int key,int index,const Slot *value) {
     unsigned pos=0;
     Actor *a;
     int found=0;
-    while ((a=target(current,partner,id,&pos))) {
+    while ((a=linked_target(current,partner,id,&pos))) {
         if (builtin(key)) linked_set(a,key,index,value);
         else {
             if (index!=INT_MIN) unexpected_call();

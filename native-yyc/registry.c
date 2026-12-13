@@ -197,6 +197,8 @@ void linked_get(Chain *a,int key,int index,Slot *out,int one,int two) {
         case LK_alarm:
             if ((unsigned)index>=GML_ALARM_COUNT) unexpected_call();
             v=i->alarm[index];break;
+        case LK_bbox_left: case LK_bbox_top: case LK_bbox_right: case LK_bbox_bottom:
+            v=linked_bbox(a,key); break;
         case LK_image_number: case LK_sprite_width: case LK_sprite_height:
             if ((unsigned)i->spriteIndex<a->game->sprt.count) {
                 Sprite *s=a->game->sprt.sprites+i->spriteIndex;
